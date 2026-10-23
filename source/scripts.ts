@@ -5,7 +5,7 @@ import type { CommandResult, ScriptContext, ScriptOutputCaptureFunctionArguments
 
 export const ScriptErrorsCapture = {
   All: 'all',
-  First: 'first'
+  First: 'first',
 } as const
 
 export type ScriptErrorsCapture = (typeof ScriptErrorsCapture)[keyof typeof ScriptErrorsCapture]
@@ -46,11 +46,14 @@ const resolveCommandError = (result: CommandResult) => {
 const determineScriptCommandName = (run: Run) => {
   const cliDirectoryPath = parse(run.cliScriptPath).dir
   const tscliPathName = new URL(import.meta.url).pathname
-  const commandFilePathLine = new Error().stack!.split('\n').find(line => line.includes(cliDirectoryPath) && !line.includes(tscliPathName))
+  const commandFilePathLine = new Error().stack!.split('\n').find((line) => line.includes(cliDirectoryPath) && !line.includes(tscliPathName))
   let name: string | undefined
 
   if (commandFilePathLine) {
-    const nameString = commandFilePathLine.slice(commandFilePathLine.indexOf(cliDirectoryPath) + cliDirectoryPath.length).split(sep).find(value => !!value)
+    const nameString = commandFilePathLine
+      .slice(commandFilePathLine.indexOf(cliDirectoryPath) + cliDirectoryPath.length)
+      .split(sep)
+      .find((value) => !!value)
 
     if (nameString) name = nameString.includes('.ts') ? nameString.slice(0, nameString.indexOf('.ts')) : nameString
   }
@@ -102,7 +105,7 @@ export const parseScript = (raw: string) => {
 
         command = ''
       } else if (concurrent) {
-        if (concurrent.length > 0) sequence.push(concurrent.length === 1 ? concurrent[0] as string : concurrent)
+        if (concurrent.length > 0) sequence.push(concurrent.length === 1 ? (concurrent[0] as string) : concurrent)
         concurrent = undefined
       }
     } else if (character === EOL_POSIX) {
@@ -113,7 +116,7 @@ export const parseScript = (raw: string) => {
           concurrent.push(command)
           sequence.push(concurrent)
         } else sequence.push(command)
-      } else if (concurrent && concurrent.length > 0) sequence.push(concurrent.length === 1 ? concurrent[0] as string : concurrent)
+      } else if (concurrent && concurrent.length > 0) sequence.push(concurrent.length === 1 ? (concurrent[0] as string) : concurrent)
 
       command = ''
       concurrent = undefined
@@ -132,7 +135,7 @@ export const parseScript = (raw: string) => {
       concurrent.push(command)
       sequence.push(concurrent)
     } else sequence.push(command)
-  } else if (concurrent && concurrent.length > 0) sequence.push(concurrent.length === 1 ? concurrent[0] as string : concurrent)
+  } else if (concurrent && concurrent.length > 0) sequence.push(concurrent.length === 1 ? (concurrent[0] as string) : concurrent)
 
   return sequence
 }
@@ -165,14 +168,13 @@ export const runScript = (script: string, run: Run): ScriptPromise => {
           if (capture.errors === ScriptErrorsCapture.All) {
             result.errors ??= []
             result.errors.push(...errorResults.map(resolveCommandError))
-          } else if (capture.errors === ScriptErrorsCapture.First) {
-            result.error = resolveCommandError(firstErrorResult)
-            break
           } else {
-            const error = errorResults.find(({ error }) => !!error)?.error
+            const error = resolveCommandError(firstErrorResult)
 
-            if (error) throw error
-            else break
+            if (capture.errors === ScriptErrorsCapture.First) {
+              result.error = error
+              break
+            } else throw error
           }
         }
       } else {
@@ -181,16 +183,17 @@ export const runScript = (script: string, run: Run): ScriptPromise => {
         if (capture.output) context.commandResults!.push(commandResult)
 
         if (commandResult.error || commandResult.exitCode) {
+          const error = resolveCommandError(commandResult)
+
           if (!result.exitCode) result.exitCode = commandResult.exitCode || ExitCode.Failure
 
           if (capture.errors === ScriptErrorsCapture.All) {
             result.errors ??= []
-            result.errors.push(resolveCommandError(commandResult))
+            result.errors.push(error)
           } else if (capture.errors === ScriptErrorsCapture.First) {
-            result.error = resolveCommandError(commandResult)
+            result.error = error
             break
-          } else if (commandResult.error) throw commandResult.error
-          else break
+          } else throw error
         }
       }
     }
@@ -218,11 +221,16 @@ export const runScript = (script: string, run: Run): ScriptPromise => {
           let json: JSON | JSON[] = []
 
           for (const { output, stderr, stdout } of context.commandResults!) {
-            const stderrString = stderr ? stderr instanceof Buffer ? stderr.toString() : toString(stderr) : ''
+            const stderrString = stderr ? (stderr instanceof Buffer ? stderr.toString() : toString(stderr)) : ''
             const stdoutString = stdout
-              ? stdout instanceof Buffer ? stdout.toString() : toString(stdout)
-                ? output ? output instanceof Buffer : (output as Buffer).toString() : toString(output) :
-              ''
+              ? stdout instanceof Buffer
+                ? stdout.toString()
+                : toString(stdout)
+                  ? output
+                    ? output instanceof Buffer
+                    : (output as Buffer).toString()
+                  : toString(output)
+              : ''
 
             if (stderrString) strings.push(String(stderrString))
             if (stdoutString) strings.push(String(stdoutString))
@@ -238,7 +246,7 @@ export const runScript = (script: string, run: Run): ScriptPromise => {
 
           if (json.length === 1) json = json[0]!
 
-          return capture.errors ? { ...result, json } : json
+          return { ...result, json }
         }
 
         case ScriptOutputType.Text: {
@@ -246,17 +254,20 @@ export const runScript = (script: string, run: Run): ScriptPromise => {
 
           for (const { output, stderr, stdout } of context.commandResults!) {
             const stdoutString = stdout
-              ? stdout instanceof Buffer ? stdout.toString() : toString(stdout)
-                ? output ? output instanceof Buffer : (output as Buffer).toString() : toString(output) :
-              ''
+              ? stdout instanceof Buffer
+                ? stdout.toString()
+                : toString(stdout)
+                  ? output
+                    ? output instanceof Buffer
+                    : (output as Buffer).toString()
+                  : toString(output)
+              : ''
 
             if (stderr && !capture.errors) process.stderr.write(stderr instanceof Buffer ? stderr.toString() : toString(stdout))
             if (stdoutString) textStrings.push(String(stdoutString))
           }
 
-          const text = textStrings.join('')
-
-          return capture.errors ? { ...result, text } : text
+          return { ...result, text: textStrings.join('') }
         }
       }
     }
@@ -277,7 +288,7 @@ export const runScript = (script: string, run: Run): ScriptPromise => {
           const { errors, input, output } = args
 
           if (errors !== undefined) {
-            if (errors === false || Object.values(ScriptErrorsCapture).includes(errors)) capture.errors = errors
+            if (typeof errors === 'boolean') capture.errors = errors ? ScriptErrorsCapture.All : false
             else process.stderr.write(`Invalid errors value: ${bold(toString(errors))}${EOL}`)
           }
 
@@ -294,6 +305,6 @@ export const runScript = (script: string, run: Run): ScriptPromise => {
       }
 
       return promise
-    }
+    },
   }) as ScriptPromise
 }

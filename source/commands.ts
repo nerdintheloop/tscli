@@ -4,7 +4,28 @@ import { hasDenoReadPermissions, runChildProcessDeno } from './deno.ts'
 import { composeCommandHelp, HELP_PARSE_ARGS_OPTION } from './help.ts'
 import { runChildProcessNode } from './node.ts'
 import type { Run } from './run.ts'
-import { blue, bold, chdir, cyan, dim, DOCUMENTATION_URL, ErrorCode, ExitCode, format, green, isExistingFilePath, isObject, italic, parse, parseArgs, process, Runtime, sep, yellow } from './shared.ts'
+import {
+  blue,
+  bold,
+  chdir,
+  cyan,
+  dim,
+  DOCUMENTATION_URL,
+  ErrorCode,
+  ExitCode,
+  format,
+  green,
+  isExistingFilePath,
+  isObject,
+  italic,
+  parse,
+  parseArgs,
+  process,
+  resolve,
+  Runtime,
+  sep,
+  yellow,
+} from './shared.ts'
 import type { CommandResult, FallbackCommandFunction, ScriptContext } from './types.ts'
 
 export type Command = {
@@ -15,10 +36,7 @@ export type Command = {
   rest?: RestArgumentDefinition
 }
 
-export type CommandError = [
-  error: unknown,
-  exitCode: number
-]
+export type CommandError = [error: unknown, exitCode: number]
 
 export type CommandFunction<A = unknown> = (args: CommandFunctionArguments & A, context: CommandFunctionContext) => unknown
 
@@ -43,7 +61,6 @@ export type CommandsFunction<A = unknown> = (commandName: string, args: CommandF
 export type ErrorWithCode = Error & { code: ErrorCode }
 
 export const CommandErrorMessage = {
-
   InvalidChangeDirectoryPath: `A ${bold('cd')} command requires a valid path value.
 
 Learn more about running child processes at ${bold(cyan(`${DOCUMENTATION_URL}/child-processes`))}.
@@ -122,7 +139,6 @@ Learn more about command functions at ${bold(cyan(`${DOCUMENTATION_URL}/command-
 `,
 
   NoDenoDirectoryReadPermissions: 'Deno read permissions are required to change directory to %s',
-
 } as const
 
 export type CommandErrorMessage = (typeof CommandErrorMessage)[keyof typeof CommandErrorMessage]
@@ -140,7 +156,12 @@ const COMMAND_FUNCTION_RESULT_KEYS = ['exitCode', 'output', 'stderr', 'stdout']
 
 export const CHANGE_DIRECTORY_COMMAND = 'cd'
 
-export const convertArgsToCommandFunctionArguments = (args: string[], optionDefinitions?: Map<string, OptionArgumentDefinition>, positionalDefinitions?: Map<string, PositionalArgumentDefinition>, restDefinition?: RestArgumentDefinition) => {
+export const convertArgsToCommandFunctionArguments = (
+  args: string[],
+  optionDefinitions?: Map<string, OptionArgumentDefinition>,
+  positionalDefinitions?: Map<string, PositionalArgumentDefinition>,
+  restDefinition?: RestArgumentDefinition,
+) => {
   const { values, positionals } = parseArgs({ args, options: optionDefinitions ? convertOptionArgumentDefinitionsIntoArgsParserOptions(optionDefinitions) : {}, strict: false })
   const restArgumentName = restDefinition ? restDefinition.name : '_'
   const restArgumentType = restDefinition && restDefinition.type ? restDefinition.type : 'array'
@@ -181,7 +202,6 @@ export const convertOptionArgumentDefinitionsIntoArgsParserOptions = (flags: Map
     return Object.assign(options, { [long]: option })
   }, {})
 
-
 export const getCommandCategory = (name: string, run: Run) => [...run.cli.categories.entries()].find(([, commands]) => commands.includes(name))?.[0]!
 
 export const isCommandFunctionOutput = (object: unknown): object is CommandFunctionOutput => {
@@ -189,7 +209,7 @@ export const isCommandFunctionOutput = (object: unknown): object is CommandFunct
 
   const keys = Object.keys(object as {})
 
-  if (!keys.every(key => COMMAND_FUNCTION_RESULT_KEYS.includes(key))) return false
+  if (!keys.every((key) => COMMAND_FUNCTION_RESULT_KEYS.includes(key))) return false
 
   const result = object as CommandFunctionOutput
 
@@ -236,58 +256,67 @@ const resolveCommandFunction = async (name: string, run: Run) => {
   if (!commandFunction) {
     const category = getCommandCategory(name, run)
     const cliDirectoryPath = parse(run.cliScriptPath).dir
+    const possibleCommandModuleNames = [`${category}${sep}${name}.ts`, `${category}${sep}${name}${sep}index.ts`, `${name}.ts`, `${name}${sep}index.ts`]
     let isCategoryModule = false
-    let module: { [name]?: CommandFunction, default?: CommandFunction } | undefined
-    let moduleName = `${name}.ts`
-    let modulePath = `${cliDirectoryPath}${sep}${moduleName}`
+    let module: { [name]?: CommandFunction; default?: CommandFunction } | undefined
     let moduleExport: unknown
     let moduleExportName: string | undefined
+    let moduleName: string
 
-    if (await isExistingFilePath(modulePath)) {
-      module = await import(modulePath)
-      moduleExportName = Object.hasOwn(module!, name) ? name : Object.hasOwn(module!, 'default') ? 'default' : undefined
-      if (moduleExportName) moduleExport = module![moduleExportName]
-    } else {
-      moduleName = `${name}/index.ts`
-      modulePath = `${cliDirectoryPath}${sep}${moduleName}`
+    for (const possibleModuleName of possibleCommandModuleNames) {
+      const modulePath = resolve(cliDirectoryPath, possibleModuleName)
+
+      moduleName = possibleModuleName
 
       if (await isExistingFilePath(modulePath)) {
         module = await import(modulePath)
         moduleExportName = Object.hasOwn(module!, name) ? name : Object.hasOwn(module!, 'default') ? 'default' : undefined
-        if (moduleExportName) moduleExport = module![moduleExportName]
-      } else {
-        moduleName = `${category}.ts`
-        modulePath = `${cliDirectoryPath}${sep}${moduleName}`
 
-        if (await isExistingFilePath(modulePath)) {
-          isCategoryModule = true
-          module = await import(modulePath)
-          moduleExportName = Object.hasOwn(module!, name) ? name : undefined
-          if (moduleExportName) moduleExport = module![moduleExportName]
-        } else {
-          moduleName = `${category}/index.ts`
-          modulePath = `${cliDirectoryPath}${sep}${moduleName}`
+        if (moduleExportName) {
+          moduleExport = module![moduleExportName]
 
-          if (await isExistingFilePath(modulePath)) {
-            isCategoryModule = true
-            module = await import(modulePath)
-            moduleExportName = Object.hasOwn(module!, name) ? name : undefined
-            if (moduleExportName) moduleExport = module![moduleExportName]
+          if (typeof moduleExport === 'function') {
+            commandFunction = module![moduleExportName] as CommandFunction
+            break
           }
         }
       }
     }
 
-    if (module) {
-      if (moduleExport !== undefined) {
-        if (typeof moduleExport === 'function') {
-          run.moduleCommandFunctions ??= {}
-          run.moduleCommandFunctions[name] = commandFunction = moduleExport as CommandFunction
-        } else throw format(CommandErrorMessage.InvalidCommandModuleExport, moduleExportName, moduleName, cliDirectoryPath, name, name, name, name, category, category, name)
-      } else {
+    if (!commandFunction) {
+      const possibleCategoryModuleNames = [`${category}.ts`, `${category}${sep}index.ts`]
+
+      for (const possibleModuleName of possibleCategoryModuleNames) {
+        const modulePath = resolve(cliDirectoryPath, possibleModuleName)
+
+        moduleName = possibleModuleName
+
+        if (await isExistingFilePath(modulePath)) {
+          isCategoryModule = true
+          module = await import(modulePath)
+          moduleExportName = Object.hasOwn(module!, name) ? name : undefined
+
+          if (moduleExportName) {
+            moduleExport = module![moduleExportName]
+
+            if (typeof moduleExport === 'function') {
+              commandFunction = module![moduleExportName] as CommandFunction
+              break
+            }
+          }
+        }
+      }
+    }
+
+    if (commandFunction) {
+      run.moduleCommandFunctions ??= {}
+      run.moduleCommandFunctions[name] = commandFunction = moduleExport as CommandFunction
+    } else if (module) {
+      if (moduleExport !== undefined) throw format(CommandErrorMessage.InvalidCommandModuleExport, moduleExportName, moduleName!, cliDirectoryPath, name, name, name, name, category, category, name)
+      else {
         throw isCategoryModule
-          ? format(CommandErrorMessage.NoCategoryModuleExport, moduleName, cliDirectoryPath, name, name, category, category, name, name, name, name)
-          : format(CommandErrorMessage.NoCommandModuleExport, moduleName, cliDirectoryPath, name, name, name, name, category, category, name)
+          ? format(CommandErrorMessage.NoCategoryModuleExport, moduleName!, cliDirectoryPath, name, name, category, category, name, name, name, name)
+          : format(CommandErrorMessage.NoCommandModuleExport, moduleName!, cliDirectoryPath, name, name, name, name, category, category, name)
       }
     }
   }
@@ -298,10 +327,14 @@ const resolveCommandFunction = async (name: string, run: Run) => {
 export const runCommand = async (command: string | [name: string, ...args: string[]], run: Run, script?: ScriptContext): Promise<CommandResult> => {
   const [name, ...args] = Array.isArray(command) ? command : parseCommand(command)
   const { values } = parseArgs({ args, options: HELP_PARSE_ARGS_OPTION, strict: false })
-  const type = name === CHANGE_DIRECTORY_COMMAND ? CommandType.ChangeDirectory
-    : values['help'] ? CommandType.CommandHelp
-      : run.cli.commands[name] && !(script?.parentCommand === name) ? CommandType.CommandFunction
-        : CommandType.ChildProcess
+  const type =
+    name === CHANGE_DIRECTORY_COMMAND
+      ? CommandType.ChangeDirectory
+      : values['help']
+        ? CommandType.CommandHelp
+        : run.cli.commands[name] && !(script?.parentCommand === name)
+          ? CommandType.CommandFunction
+          : CommandType.ChildProcess
   let result: CommandResult = { command: [name, ...args], exitCode: 0, type }
 
   switch (type) {
@@ -339,8 +372,17 @@ export const runCommand = async (command: string | [name: string, ...args: strin
         try {
           const { options, positionals, rest } = run.cli.commands[name]!
           const functionArguments = convertArgsToCommandFunctionArguments(args, options, positionals, rest)
-          const functionContext = { command: [name, ...args], get help() { return composeCommandHelp(name, run) }, script, signal: run.abortSignal }
-          const functionOutput = await (commandFunction ? commandFunction(functionArguments, functionContext as CommandFunctionContext) : fallbackFunction!(name, functionArguments, functionContext as CommandFunctionContext))
+          const functionContext = {
+            command: [name, ...args],
+            get help() {
+              return composeCommandHelp(name, run)
+            },
+            script,
+            signal: run.abortSignal,
+          }
+          const functionOutput = await (commandFunction
+            ? commandFunction(functionArguments, functionContext as CommandFunctionContext)
+            : fallbackFunction!(name, functionArguments, functionContext as CommandFunctionContext))
 
           result = {
             ...result,
@@ -350,7 +392,7 @@ export const runCommand = async (command: string | [name: string, ...args: strin
                 : Number.isInteger(functionOutput)
                   ? { exitCode: functionOutput as number }
                   : { output: functionOutput }
-              : {})
+              : {}),
           }
         } catch (error) {
           result.error = error
@@ -382,7 +424,7 @@ export const runCommand = async (command: string | [name: string, ...args: strin
         const [path] = args
 
         if (path) {
-          if (run.runtime === Runtime.Deno && !await hasDenoReadPermissions(path!)) {
+          if (run.runtime === Runtime.Deno && !(await hasDenoReadPermissions(path!))) {
             result.error = format(CommandErrorMessage.NoDenoDirectoryReadPermissions, path)
             result.exitCode = ExitCode.PermissionDenied
           } else {

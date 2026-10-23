@@ -14,8 +14,8 @@ export const HELP_FLAG_SHORT = 'h'
 export const HELP_PARSE_ARGS_OPTION: ParseArgsOptionsConfig = {
   [HELP_FLAG_LONG]: {
     type: 'boolean',
-    short: HELP_FLAG_SHORT
-  }
+    short: HELP_FLAG_SHORT,
+  },
 }
 
 export const composeCLIHelp = (run: Run) => {
@@ -56,9 +56,9 @@ export const composeCLIHelp = (run: Run) => {
 
   // Footer
   lines.push(
-    `Shell setup:   ${bold('eval')} "$(${tsCommand} --shell/-s)" (add ${shellOptions} if not detected)`,
+    `Shell setup:   ${bold('eval')} "$(${tsCommand} -s)" (add ${shellOptions} if not detected)`,
     `Command help:  ${tsCommand} ${bold('<command>')} --help/-h`,
-    `Learn more:    ${bold('https://tscli.nerdintheloop.com')}${EOL}`
+    `Learn more:    ${bold('https://tscli.nerdintheloop.com')}${EOL}`,
   )
 
   return lines.join(EOL)
@@ -72,7 +72,7 @@ export const composeCommandHelp = (name: string, run: Run) => {
 
   options.set(HELP_FLAG_LONG, { description: HELP_OPTION_DESCRIPTION, short: HELP_FLAG_SHORT })
 
-  const argumentValues = [...options].map(([long, { short }]) => short ? `-${short}  --${long}` : `--${long}`)
+  const argumentValues = [...options].map(([long, { short }]) => (short ? `-${short}  --${long}` : `--${long}`))
 
   if (positionals) argumentValues.push(...positionals.keys())
   if (rest) argumentValues.push(`...${rest.name}`)

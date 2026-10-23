@@ -5,12 +5,14 @@ export const createShellCommands = async (run: Run, shell: Shell = Shell.Default
   const { cli, cliScriptPath, configuration, runtime } = run
   const cliAlias = configuration.alias || parse(parse(cliScriptPath).dir).name
   const commandNames = Object.keys(cli.commands).sort()
-  const commandAliases = Object.entries(cli.commands).filter(([, { aliased }]) => aliased).map(([name]) => name).sort()
+  const commandAliases = Object.entries(cli.commands)
+    .filter(([, { aliased }]) => aliased)
+    .map(([name]) => name)
+    .sort()
   const runtimeCommand: string = `${runtime}${configuration.runtimeFlags ? ` ${configuration.runtimeFlags.join(' ').replaceAll(`'`, `"`)}` : ''} ${cliScriptPath} _${cliAlias}`
   const lines: string[] = []
 
   if (platform === 'win32') {
-
   } else {
     lines.push(`alias ${cliAlias}='${runtimeCommand}'`)
 

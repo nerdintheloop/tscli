@@ -28,7 +28,7 @@ export const ANSICode = {
   RemoveColor: 39,
   RemoveItalic: 23,
   Reset: 0,
-  Yellow: 93
+  Yellow: 93,
 } as const
 
 export type ANSICode = (typeof ANSICode)[keyof typeof ANSICode]
@@ -82,7 +82,7 @@ export const RegularExpression = {
   DefinitionLineCommand: /^\s*([A-Za-z0-9][A-Za-z0-9_-]*)(\*)?(?:\s+([^#]*?))?\s*(?=#|$)/,
   DefinitionLineOptionArgument: /^\s*--([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s+-([a-zA-Z0-9])?)?(?:\s+(number|string))?(?:\s+(.+?))?\s*$/,
   DefinitionLinePositionalArgument: /^\s*\.\s*([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s+(number))?(?:\s+(.+?))?\s*$/,
-  DefinitionLineRestArgument: /^\s*\.{3}([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s+(string))?(?:\s+(.+?))?\s*$/
+  DefinitionLineRestArgument: /^\s*\.{3}([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s+(string))?(?:\s+(.+?))?\s*$/,
 } as const
 
 export type RegularExpression = (typeof RegularExpression)[keyof typeof RegularExpression]
@@ -100,7 +100,7 @@ export const Shell = {
   CommandPrompt: 'cmd',
   Default: 'sh',
   PowerShell: 'ps',
-  Zsh: 'zsh'
+  Zsh: 'zsh',
 } as const
 
 export type Shell = (typeof Shell)[keyof typeof Shell]
@@ -155,7 +155,7 @@ const getPathStats = async (path: string) => {
 }
 
 export const getProjectExecutablePath = (name: string) => {
-  const executablesDirectoryPath = resolve(new URL('../..', import.meta.url).pathname, ".bin")
+  const executablesDirectoryPath = resolve(new URL('../..', import.meta.url).pathname, '.bin')
   const possibleExecutablePaths = [resolve(executablesDirectoryPath, name)]
 
   if (platform === 'win32') possibleExecutablePaths.unshift(resolve(executablesDirectoryPath, `${name}.cmd`), resolve(executablesDirectoryPath, `${name}.exe`))
@@ -169,7 +169,8 @@ export const isExistingFilePath = async (path: string) => (await getPathStats(pa
 
 export const isObject = (value: unknown) => typeof value === 'object' && value !== null && !Array.isArray(value)
 
-export const isProjectDirectoryPath = async (path: string, runtime: string) => (runtime === Runtime.Deno && await isExistingFilePath(resolve(path, 'deno.json')) || await isExistingFilePath(resolve(path, 'package.json')))
+export const isProjectDirectoryPath = async (path: string, runtime: string) =>
+  (runtime === Runtime.Deno && (await isExistingFilePath(resolve(path, 'deno.json')))) || (await isExistingFilePath(resolve(path, 'package.json')))
 
 export const italic = (string: string) => `${ansi(ANSICode.Italic)}${string}${ansi(ANSICode.RemoveItalic)}`
 

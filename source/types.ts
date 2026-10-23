@@ -10,7 +10,7 @@ export type CommandFunctionContext = {
 }
 
 export type CommandResult = {
-  command: [name: string, ...args: string[]],
+  command: [name: string, ...args: string[]]
   error?: unknown
   exitCode: number
   output?: unknown
@@ -24,7 +24,7 @@ export type Configuration = {
   env?: Record<string, string>
   functions?: { '*'?: FallbackCommandFunction } & { [name: string]: CommandFunction }
   preserveEnv?: boolean
-  runtime?: 'bun' | 'deno' | 'node',
+  runtime?: 'bun' | 'deno' | 'node'
   runtimeFlags?: string[]
 }
 
@@ -32,8 +32,8 @@ export type FallbackCommandFunction = (commandName: string, args: CommandFunctio
 
 export type ScriptContext = {
   capture: {
-    errors: false | 'all' | 'first',
-    input: boolean,
+    errors: false | 'all' | 'first'
+    input: boolean
     output: false | 'buffers' | 'json' | 'results' | 'text'
   }
   commandResults?: CommandResult[]
@@ -42,24 +42,26 @@ export type ScriptContext = {
 }
 
 export type ScriptOutputCaptureFunction = {
-  (args?: { input?: true }): Promise<{ error?: unknown, exitCode: number, results: CommandResult[] }>
-  (args: { input?: true, output: false }): Promise<{ error?: unknown, exitCode: number }>
-  (args: { input?: true, output: 'buffers' }): Promise<{ error?: unknown, exitCode: number, stderr: Buffer, stdout: Buffer }>
-  <T>(args: { input?: true, output: 'json' }): Promise<{ error?: unknown, exitCode: number, json: T }>
-  (args: { input?: true, output: 'text' }): Promise<{ error?: unknown, exitCode: number, text: string }>
-  (args: { errors: false, input?: true, output: false }): Promise<{ exitCode: number }>
-  (args: { errors: false, input?: true, output: 'buffers' }): Promise<{ exitCode: number, stderr: Buffer, stdout: Buffer }>
-  <T>(args: { errors: false, input?: true, output: 'json' }): Promise<{ exitCode: number, json: T }>
-  (args: { errors: false, input?: true, output: 'text' }): Promise<{ exitCode: number, text: string }>
-  (args: { errors: 'all', input?: true, output: false }): Promise<{ errors?: unknown[], exitCode: number }>
-  (args: { errors: 'all', input?: true, output: 'buffers' }): Promise<{ errors?: unknown[], exitCode: number, stderr: Buffer, stdout: Buffer }>
-  <T>(args: { errors: 'all', input?: true, output: 'json' }): Promise<{ errors?: unknown[], exitCode: number, json: T }>
-  (args: { errors: 'all', input?: true, output: 'text' }): Promise<{ errors?: unknown[], exitCode: number, text: string }>
+  (args?: { input?: true }): Promise<{ error?: unknown; exitCode: number; results: CommandResult[] }>
+  (args: { input?: true; output: false }): Promise<{ error?: unknown; exitCode: number }>
+  (args: { input?: true; output: 'buffers' }): Promise<{ error?: unknown; exitCode: number; stderr: Buffer; stdout: Buffer }>
+  <T>(args: { input?: true; output: 'json' }): Promise<{ error?: unknown; exitCode: number; json: T }>
+  (args: { input?: true; output: 'text' }): Promise<{ error?: unknown; exitCode: number; text: string }>
+  (args: { errors: false; input?: true }): Promise<{ exitCode: number; results: CommandResult[] }>
+  (args: { errors: false; input?: true; output: false }): Promise<{ exitCode: number }>
+  (args: { errors: false; input?: true; output: 'buffers' }): Promise<{ exitCode: number; stderr: Buffer; stdout: Buffer }>
+  <T>(args: { errors: false; input?: true; output: 'json' }): Promise<{ exitCode: number; json: T }>
+  (args: { errors: false; input?: true; output: 'text' }): Promise<{ exitCode: number; text: string }>
+  (args: { errors: true; input?: true }): Promise<{ errors?: unknown[]; exitCode: number; results: CommandResult[] }>
+  (args: { errors: true; input?: true; output: false }): Promise<{ errors?: unknown[]; exitCode: number }>
+  (args: { errors: true; input?: true; output: 'buffers' }): Promise<{ errors?: unknown[]; exitCode: number; stderr: Buffer; stdout: Buffer }>
+  <T>(args: { errors: true; input?: true; output: 'json' }): Promise<{ errors?: unknown[]; exitCode: number; json: T }>
+  (args: { errors: true; input?: true; output: 'text' }): Promise<{ errors?: unknown[]; exitCode: number; text: string }>
 }
 
 export type ScriptOutputCaptureFunctionArguments = {
-  errors?: false | 'all',
-  input?: true,
+  errors?: false | true
+  input?: true
   output?: false | 'buffers' | 'json' | 'text'
 }
 

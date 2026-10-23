@@ -2,9 +2,7 @@
   "compilerOptions": {
     "allowImportingTsExtensions": true,
     "exactOptionalPropertyTypes": true,
-    "lib": [
-      "ESNext"
-    ],
+    "lib": ["ESNext"],
     "module": "ESNext",
     "moduleDetection": "force",
     "moduleResolution": "bundler",
@@ -17,11 +15,7 @@
     "noUnusedParameters": true,
     "strict": true,
     "target": "ESNext",
-    "types": [
-      "bun",
-      "deno",
-      "node"
-    ],
+    "types": ["bun", "deno", "node"],
     "verbatimModuleSyntax": true
   }
 }

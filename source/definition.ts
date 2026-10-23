@@ -1,13 +1,7 @@
 import type { Command } from './commands.ts'
 import { bold, collapseWhitespace, cyan, DOCUMENTATION_URL, DocumentationPath, EOL, format, italic, red, RegularExpression } from './shared.ts'
 
-export type CLIDefinitionError = [
-  lineIndex: number,
-  line: string,
-  errorMessage: CLIDefinitionErrorMessage,
-  documentationPath: DocumentationPath,
-  ...invalidValues: string[]
-]
+export type CLIDefinitionError = [lineIndex: number, line: string, errorMessage: CLIDefinitionErrorMessage, documentationPath: DocumentationPath, ...invalidValues: string[]]
 
 type CommandArgumentDefinition = OptionArgumentDefinition | PositionalArgumentDefinition | RestArgumentDefinition
 
@@ -24,12 +18,7 @@ export type ParsedCLIDefinition = {
   errors: CLIDefinitionError[]
 }
 
-type ParsedCLIDefinitionLine = [
-  type: CLIDefinitionLineType,
-  index: number,
-  line: string,
-  ...values: unknown[]
-]
+type ParsedCLIDefinitionLine = [type: CLIDefinitionLineType, index: number, line: string, ...values: unknown[]]
 
 export type PositionalArgumentDefinition = {
   name: string
@@ -50,34 +39,34 @@ const CLIDefinitionLineType = {
   CommandPositionalArgument: 3,
   CommandRestArgument: 4,
   Empty: 5,
-  Error: 6
+  Error: 6,
 } as const
 
 type CLIDefinitionLineType = (typeof CLIDefinitionLineType)[keyof typeof CLIDefinitionLineType]
 
 const CLIDefinitionErrorMessage = {
-  DuplicateCategoryName: "Category name already in use",
-  DuplicateCommandArgumentName: "Argument name already in use",
-  DuplicateCommandName: "Command name already in use",
-  DuplicateCommandShortFlag: "Short flag already in use",
-  DuplicateRestArgument: "A rest argument has already been defined for this command",
-  DuplicateVariable: "Variable has already been defined",
-  EmptyVariableAlias: "Alias value required",
-  EmptyVariableChildProcessEnv: "Environment variable names separated by whitespace required",
-  EmptyVariableCommandAliases: "Command names separated by whitespace required",
-  EmptyVariableRuntimeFlags: "Runtime flags required",
-  InvalidArgumentDefinition: "Invalid argument definition",
-  InvalidOptionArgumentDefinition: "Invalid option argument syntax",
-  InvalidPositionalArgumentDefinition: "Invalid positional argument syntax",
-  InvalidRestArgumentDefinition: "Invalid rest argument syntax",
-  InvalidVariableAlias: "Invalid alias value",
-  InvalidVariableChildProcessEnv: "Invalid environment variable(s)",
-  InvalidVariableCommandAliases: "Invalid command alias(es)",
-  InvalidVariableRuntimeRequired: `Either ${bold("bun")}, ${bold("deno")} or ${bold("node")} required`,
-  NoCommandDefinedBeforeArgumentDefinition: "No command defined before argument definition",
-  NoCommandDefinedForCategory: "Category has no command definitions",
-  NoCommandDefinitions: "No commands defined",
-  SyntaxError: "Syntax error",
+  DuplicateCategoryName: 'Category name already in use',
+  DuplicateCommandArgumentName: 'Argument name already in use',
+  DuplicateCommandName: 'Command name already in use',
+  DuplicateCommandShortFlag: 'Short flag already in use',
+  DuplicateRestArgument: 'A rest argument has already been defined for this command',
+  DuplicateVariable: 'Variable has already been defined',
+  EmptyVariableAlias: 'Alias value required',
+  EmptyVariableChildProcessEnv: 'Environment variable names separated by whitespace required',
+  EmptyVariableCommandAliases: 'Command names separated by whitespace required',
+  EmptyVariableRuntimeFlags: 'Runtime flags required',
+  InvalidArgumentDefinition: 'Invalid argument definition',
+  InvalidOptionArgumentDefinition: 'Invalid option argument syntax',
+  InvalidPositionalArgumentDefinition: 'Invalid positional argument syntax',
+  InvalidRestArgumentDefinition: 'Invalid rest argument syntax',
+  InvalidVariableAlias: 'Invalid alias value',
+  InvalidVariableChildProcessEnv: 'Invalid environment variable(s)',
+  InvalidVariableCommandAliases: 'Invalid command alias(es)',
+  InvalidVariableRuntimeRequired: `Either ${bold('bun')}, ${bold('deno')} or ${bold('node')} required`,
+  NoCommandDefinedBeforeArgumentDefinition: 'No command defined before argument definition',
+  NoCommandDefinedForCategory: 'Category has no command definitions',
+  NoCommandDefinitions: 'No commands defined',
+  SyntaxError: 'Syntax error',
 } as const
 
 type CLIDefinitionErrorMessage = (typeof CLIDefinitionErrorMessage)[keyof typeof CLIDefinitionErrorMessage]
@@ -127,10 +116,7 @@ export const composeCLIDefinitionErrorsMessage = (errors: CLIDefinitionError[]) 
   const outputLines = [bold(`CLI definition error${errors.length > 1 ? 's' : ''}:`), EOL, EOL]
 
   for (const [lineIndex, line, errorMessage] of parseErrors) {
-    outputLines.push(
-      `${format(ERROR_LINE_PREFIX, lineIndex + 1).padEnd(errorLinePrefixWidth)}${line} ${sup(errorMessages.indexOf(errorMessage) + 1)}`,
-      EOL
-    )
+    outputLines.push(`${format(ERROR_LINE_PREFIX, lineIndex + 1).padEnd(errorLinePrefixWidth)}${line} ${sup(errorMessages.indexOf(errorMessage) + 1)}`, EOL)
   }
 
   for (const [index, errorMessage] of errorMessages.entries()) {
@@ -162,7 +148,8 @@ export const parseCLIDefinition = (raw: string): ParsedCLIDefinition => {
 
         if (categories.has(category)) errors.push([lineIndex, line, CLIDefinitionErrorMessage.DuplicateCategoryName, DocumentationPath.Categories, category])
         else {
-          if (currentCategory && categories.get(currentCategory)!.length === 0) errors.push([categoryLineIndices[currentCategory]!, line, CLIDefinitionErrorMessage.NoCommandDefinedForCategory, DocumentationPath.Categories, currentCategory])
+          if (currentCategory && categories.get(currentCategory)!.length === 0)
+            errors.push([categoryLineIndices[currentCategory]!, line, CLIDefinitionErrorMessage.NoCommandDefinedForCategory, DocumentationPath.Categories, currentCategory])
 
           categories.set(category, [])
           categoryLineIndices[category] = lineIndex
@@ -205,7 +192,8 @@ export const parseCLIDefinition = (raw: string): ParsedCLIDefinition => {
               case CLIDefinitionLineType.CommandOptionArgument: {
                 const { short } = definition as OptionArgumentDefinition
 
-                if (short && currentCommandShortFlagCharacters!.includes(short)) errors.push([lineIndex, line, CLIDefinitionErrorMessage.DuplicateCommandShortFlag, DocumentationPath.OptionArguments, short])
+                if (short && currentCommandShortFlagCharacters!.includes(short))
+                  errors.push([lineIndex, line, CLIDefinitionErrorMessage.DuplicateCommandShortFlag, DocumentationPath.OptionArguments, short])
                 else {
                   currentCommandShortFlagCharacters!.push(short!)
                   currentCommand.options ??= new Map()
@@ -234,7 +222,7 @@ export const parseCLIDefinition = (raw: string): ParsedCLIDefinition => {
       }
 
       case CLIDefinitionLineType.Error:
-        errors.push([lineIndex, line, ...values as [CLIDefinitionErrorMessage, DocumentationPath]])
+        errors.push([lineIndex, line, ...(values as [CLIDefinitionErrorMessage, DocumentationPath])])
         break
     }
   }
@@ -251,15 +239,21 @@ const parseCLIDefinitionLine = (line: string, lineIndex: number): ParsedCLIDefin
   line = collapseWhitespace(line)
 
   let parsedLine: ParsedCLIDefinitionLine = [
-    !line ? CLIDefinitionLineType.Empty
-      : line.endsWith(':') ? CLIDefinitionLineType.Category
-        : RegularExpression.DefinitionLineCommand.test(line) ? CLIDefinitionLineType.Command
-          : line.startsWith('--') ? CLIDefinitionLineType.CommandOptionArgument
-            : line.startsWith('...') ? CLIDefinitionLineType.CommandRestArgument
-              : line.startsWith('.') ? CLIDefinitionLineType.CommandPositionalArgument
+    !line
+      ? CLIDefinitionLineType.Empty
+      : line.endsWith(':')
+        ? CLIDefinitionLineType.Category
+        : RegularExpression.DefinitionLineCommand.test(line)
+          ? CLIDefinitionLineType.Command
+          : line.startsWith('--')
+            ? CLIDefinitionLineType.CommandOptionArgument
+            : line.startsWith('...')
+              ? CLIDefinitionLineType.CommandRestArgument
+              : line.startsWith('.')
+                ? CLIDefinitionLineType.CommandPositionalArgument
                 : CLIDefinitionLineType.Error,
     lineIndex,
-    line
+    line,
   ]
 
   switch (parsedLine[0]) {
@@ -334,7 +328,9 @@ const parseCLIDefinitionLine = (line: string, lineIndex: number): ParsedCLIDefin
   return parsedLine
 }
 
-const sup = (number: number): string => number.toString()
-  .split('')
-  .map((digit: string) => SUPERSCRIPT_NUMBERS.charAt(Number(digit)))
-  .join('')
+const sup = (number: number): string =>
+  number
+    .toString()
+    .split('')
+    .map((digit: string) => SUPERSCRIPT_NUMBERS.charAt(Number(digit)))
+    .join('')

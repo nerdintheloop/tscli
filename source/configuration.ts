@@ -13,12 +13,12 @@ export const sanitizeConfiguration = (configuration: Configuration) => {
     }
 
     if (env !== undefined) {
-      if (isObject(env) && Object.values(env).every(value => typeof value === 'string')) values.env = env
+      if (isObject(env) && Object.values(env).every((value) => typeof value === 'string')) values.env = env
       else process.stderr.write(`Invalid env value: ${bold(toString(env))}`)
     }
 
     if (functions !== undefined) {
-      if (isObject(functions) && Object.values(functions).every(value => typeof value === 'function')) values.functions = functions
+      if (isObject(functions) && Object.values(functions).every((value) => typeof value === 'function')) values.functions = functions
       else process.stderr.write(`Invalid functions value: ${bold(toString(functions))}`)
     }
 

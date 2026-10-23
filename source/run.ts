@@ -24,14 +24,14 @@ export type Run = {
 }
 
 export const SHELL_PARSE_ARGS_OPTION: ParseArgsOptionsConfig = {
-  'shell': {
+  shell: {
     type: 'boolean',
-    short: 's'
-  }
+    short: 's',
+  },
 }
 
 export const convertRunCommandValuesIntoSequence = (raw: string[]) => {
-  const values = raw.map((value) => value.startsWith(' ') || value.endsWith(' ') ? `'${value}'` : value)
+  const values = raw.map((value) => (value.startsWith(' ') || value.endsWith(' ') ? `'${value}'` : value))
   const sequence: (string | string[])[] = []
   let commandValues: string[] = []
   let concurrent: string[] | undefined
@@ -52,7 +52,7 @@ export const convertRunCommandValuesIntoSequence = (raw: string[]) => {
           concurrent = undefined
         } else sequence.push(command)
       } else if (concurrent) {
-        if (concurrent.length > 0) sequence.push(concurrent.length === 1 ? concurrent[0] as string : concurrent)
+        if (concurrent.length > 0) sequence.push(concurrent.length === 1 ? (concurrent[0] as string) : concurrent)
         concurrent = undefined
       }
     } else if (value === '+.') {
@@ -72,7 +72,7 @@ export const convertRunCommandValuesIntoSequence = (raw: string[]) => {
       concurrent.push(command)
       sequence.push(concurrent)
     } else sequence.push(command)
-  } else if (concurrent && concurrent.length > 0) sequence.push(concurrent.length === 1 ? concurrent[0] as string : concurrent)
+  } else if (concurrent && concurrent.length > 0) sequence.push(concurrent.length === 1 ? (concurrent[0] as string) : concurrent)
 
   return sequence
 }
@@ -84,7 +84,9 @@ export const executeRun = async (run: Run) => {
 
   if (cliFlags) {
     try {
-      const { values: { help, shell } } = parseArgs({ args: cliFlags, options: { ...HELP_PARSE_ARGS_OPTION, ...SHELL_PARSE_ARGS_OPTION }, strict: true })
+      const {
+        values: { help, shell },
+      } = parseArgs({ args: cliFlags, options: { ...HELP_PARSE_ARGS_OPTION, ...SHELL_PARSE_ARGS_OPTION }, strict: true })
 
       if (help && shell) exit(`The flags ${bold('--help/-h')} and ${bold('--shell/-s')} cannot be combined${EOL}`, ExitCode.Failure)
       else if (help) exit(composeCLIHelp(run))
@@ -101,7 +103,7 @@ export const executeRun = async (run: Run) => {
   else if (configuration.runtime && runtime !== configuration.runtime) exit(format(CommandErrorMessage.InvalidRuntime, capitalize(configuration.runtime), capitalize(runtime)), ExitCode.Failure)
   else if (runCommandValues.length === 0) exit(composeCLIHelp(run))
   else {
-    const handleSigint = () => exitCode = ExitCode.SignalOffset + SIGINT
+    const handleSigint = () => (exitCode = ExitCode.SignalOffset + SIGINT)
     const sequence = convertRunCommandValuesIntoSequence(runCommandValues)
 
     process.once('SIGINT', handleSigint)

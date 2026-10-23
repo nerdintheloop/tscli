@@ -13,19 +13,19 @@ export const runChildProcessNode = async (name: string, args: string[], run: Run
     else command = name
   }
 
-  run.env ??= { ...(configuration.preserveEnv === true ? env as Record<string, string> : configuration.preserveEnv === false ? {} : { PATH: env['PATH']! }), ...(configuration.env ?? {}) }
+  run.env ??= { ...(configuration.preserveEnv === true ? (env as Record<string, string>) : configuration.preserveEnv === false ? {} : { PATH: env['PATH']! }), ...(configuration.env ?? {}) }
 
   const options: SpawnOptions = {
     env: run.env,
     signal: abortSignal,
-    stdio: [captureInput ? Stdio.Inherit : null, captureOutput ? Stdio.Pipe : Stdio.Inherit, captureOutput ? Stdio.Pipe : Stdio.Inherit]
+    stdio: [captureInput ? Stdio.Inherit : null, captureOutput ? Stdio.Pipe : Stdio.Inherit, captureOutput ? Stdio.Pipe : Stdio.Inherit],
   }
 
   if (platform === 'win32') options.windowsHide = true
 
   output.exitCode = await new Promise((resolve) => {
     const childProcess = spawn(command, args, options)
-      .on('error', (error) => output.error = error)
+      .on('error', (error) => (output.error = error))
       .on('close', (exitCode?: number) => resolve(exitCode ?? ExitCode.Failure))
 
     if (captureOutput) {

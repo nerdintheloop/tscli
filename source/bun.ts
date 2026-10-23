@@ -4,11 +4,11 @@ import { type ChildProcessOutput, ExitCode, Stdio, env, getProjectExecutablePath
 export const runChildProcessBun = async (name: string, args: string[], run: Run, captureInput: boolean, captureOutput: boolean): Promise<ChildProcessOutput> => {
   const { abortSignal, configuration, executablePaths } = run
   const output: ChildProcessOutput = { exitCode: 0 }
-  let command: string | null | undefined = executablePaths[name] ?? await getProjectExecutablePath(name) ?? Bun.which(name)
+  let command: string | null | undefined = executablePaths[name] ?? (await getProjectExecutablePath(name)) ?? Bun.which(name)
 
   if (command) {
     executablePaths[name] ??= command
-    run.env ??= { ...(configuration.preserveEnv === true ? env as Record<string, string> : configuration.preserveEnv === false ? {} : { PATH: env['PATH']! }), ...(configuration.env ?? {}) }
+    run.env ??= { ...(configuration.preserveEnv === true ? (env as Record<string, string>) : configuration.preserveEnv === false ? {} : { PATH: env['PATH']! }), ...(configuration.env ?? {}) }
 
     const childProcess = Bun.spawn({
       cmd: [command, ...args],
