@@ -1,174 +1,104 @@
-import { runChildProcessBun } from './bun.ts'
-import type { OptionArgumentDefinition, PositionalArgumentDefinition, RestArgumentDefinition } from './definition.ts'
-import { hasDenoReadPermissions, runChildProcessDeno } from './deno.ts'
-import { composeCommandHelp, HELP_PARSE_ARGS_OPTION } from './help.ts'
-import { runChildProcessNode } from './node.ts'
-import type { Run } from './run.ts'
-import {
-  blue,
-  bold,
-  chdir,
-  cyan,
-  dim,
-  DOCUMENTATION_URL,
-  ErrorCode,
-  ExitCode,
-  format,
-  green,
-  isExistingFilePath,
-  isObject,
-  italic,
-  parse,
-  parseArgs,
-  process,
-  resolve,
-  Runtime,
-  sep,
-  yellow,
-} from './shared.ts'
-import type { CommandResult, FallbackCommandFunction, ScriptContext } from './types.ts'
+import { runChildProcess } from './child-processes.ts'
+import { createCommandContext } from './contexts.ts'
+import { composeCommandHelp } from './help.ts'
+import { getExecutablePath } from './paths.ts'
+import { bold, ContextType, env, EOL, ExitCode, format, getRuntime, hasDenoPermissions, parseArgs, red, RunError, runner, Runtime } from './shared.ts'
+// prettier-ignore
+import type { CLIContext, CommandContext, CommandDefinition, CommandFunctionArguments, CommandFunctionContext, CommandSequenceContext, OptionArgumentDefinition, ParsedCommand, ScriptContext } from './types.ts'
 
-export type Command = {
-  aliased: boolean
-  description?: string
-  options?: Map<string, OptionArgumentDefinition>
-  positionals?: Map<string, PositionalArgumentDefinition>
-  rest?: RestArgumentDefinition
+export type CommandSequenceResult = {
+  exitCode: number
+  failed: CommandContext[]
 }
 
-export type CommandError = [error: unknown, exitCode: number]
+export class CommandError extends RunError {
+  public override documentationPath = 'commands'
+  public override documentationSubject = 'commands'
+  public command: string
 
-export type CommandFunction<A = unknown> = (args: CommandFunctionArguments & A, context: CommandFunctionContext) => unknown
-
-export type CommandFunctionArguments = Record<string, boolean | number | string | string[]>
-
-export type CommandFunctionContext = {
-  command: [name: string, ...args: string[]]
-  help: string
-  script?: ScriptContext
-  signal: AbortSignal
+  public constructor(message: string, command: string) {
+    super(message)
+    this.command = command
+  }
 }
 
-export type CommandFunctionOutput = {
-  exitCode?: number
-  output?: unknown
-  stderr?: Buffer | string
-  stdout?: Buffer | string
+export class CommandExitedError extends CommandError {
+  private static readonly MESSAGE_TEMPLATE = `The ${red('%s')} command exited with exit code %s`
+
+  public constructor(command: string, context: CommandContext, exitCode: number) {
+    super(format(CommandExitedError.MESSAGE_TEMPLATE, command, String(exitCode)), command)
+    this.context = context
+    this.exitCode = exitCode
+  }
 }
 
-export type CommandsFunction<A = unknown> = (commandName: string, args: CommandFunctionArguments & A, context: CommandFunctionContext) => unknown
+export class InvalidCommandNameError extends CommandError {
+  private static readonly MESSAGE_TEMPLATE = `No command or executable named ${bold('%s')} could be resolved`
 
-export type ErrorWithCode = Error & { code: ErrorCode }
+  public constructor(command: string, context: CommandContext) {
+    super(format(InvalidCommandNameError.MESSAGE_TEMPLATE, command), command)
+    this.context = context
+  }
+}
 
-export const CommandErrorMessage = {
-  InvalidChangeDirectoryPath: `A ${bold('cd')} command requires a valid path value.
+export class NoCommandFunctionProvidedError extends CommandError {
+  private static readonly MESSAGE_TEMPLATE = `No function provided for the ${bold('%s')} command`
 
-Learn more about running child processes at ${bold(cyan(`${DOCUMENTATION_URL}/child-processes`))}.
-`,
+  public constructor(command: string, context: CommandFunctionContext) {
+    super(format(NoCommandFunctionProvidedError.MESSAGE_TEMPLATE, command), command)
+    this.context = context
+  }
+}
 
-  InvalidCommandModuleExport: `The ${bold(yellow('%s'))} value exported from the ${bold(blue(`%s`))} module in ${bold('%s')} is not a function.
+export const parseCommand = (source: string): [string, ...string[]] => {
+  const flushValue = () => {
+    if (value) {
+      values.push(value)
+      value = ''
+    }
+  }
+  let quote: string | undefined
+  let value = ''
+  let values: string[] = []
 
-A command function can be defined as either:
+  for (let i = 0; i < source.length; i++) {
+    const character = source[i]
 
-  - A function named ${bold(yellow('%s'))} or ${bold(yellow('default'))} exported from ${bold(blue('%s.ts'))} or ${bold(blue('%s/index.ts'))}
-  - A function named ${bold(yellow('%s'))} exported from ${bold(blue('%s.ts'))} or ${bold(blue('%s/index.ts'))}
-  - A function passed to ${bold(green('tscli'))}${green('`')}${dim('...')}${green('`(')}${dim('{')} ${yellow('functions:')} ${dim('{')} ${bold(yellow("'%s'"))}: ${cyan(italic('function'))} ${dim('} }')}${green(')')}
+    if (quote) {
+      if (character === quote) {
+        flushValue()
+        quote = undefined
+      } else value += character
+    } else if (character === '"' || character === "'") {
+      flushValue()
+      quote = character
+    } else if (character === ' ' || character === '\t') flushValue()
+    else value += character
+  }
 
-A fallback command function can be defined as:
+  flushValue()
 
-  - A function passed to ${bold(green('tscli'))}${green('`')}${dim('...')}${green('`(')}${dim('{')} ${yellow('functions:')} ${dim('{')} ${bold(yellow("'*'"))}: ${cyan(italic('function'))} ${dim('} }')}${green(')')}
+  return values as [string, ...string[]]
+}
 
-Learn more about command functions at ${bold(cyan(`${DOCUMENTATION_URL}/command-functions`))}.
-`,
+export const parseCommandFunctionArgumentDefinitions = (flags: Map<string, OptionArgumentDefinition>) =>
+  [...flags].reduce((options, [long, { short, type }]) => {
+    const option: Record<string, string> = { type: type && ['number', 'string'].includes(type) ? 'string' : 'boolean' }
 
-  InvalidFunctionsValue: 'Invalid functions value: %s. An object containing named command functions is expected.',
+    if (short) option['short'] = short
 
-  InvalidRunCommand: `No command named ${bold(yellow('%s'))} is defined and no executable named ${bold(yellow('%s'))} was resolved in project dependencies or on the system.
+    return Object.assign(options, { [long]: option })
+  }, {})
 
-Learn more about running commands at ${bold(cyan(`${DOCUMENTATION_URL}/commands`))}.
-`,
-
-  InvalidRuntime: `${bold(green('%s'))} is required. To use ${bold(green('%s'))} instead, change or remove the ${bold(blue('runtime'))} configuration value.
-
-Learn more about runtimes at ${bold(cyan(`${DOCUMENTATION_URL}/runtimes`))}.
-`,
-
-  NoCategoryModuleExport: `The ${bold(blue(`%s`))} module in ${bold('%s')} does not export a ${bold(yellow('%s'))} command function.
-
-A command function can be defined as either:
-
-  - A function named ${bold(yellow('%s'))} exported from ${bold(blue('%s.ts'))} or ${bold(blue('%s/index.ts'))}
-  - A function named ${bold(yellow('%s'))} or ${bold(yellow('default'))} exported from ${bold(blue('%s.ts'))} or ${bold(blue('%s/index.ts'))}
-  - A function passed to ${bold(green('tscli'))}${green('`')}${dim('...')}${green('`(')}${dim('{')} ${yellow('functions:')} ${dim('{')} ${bold(yellow("'%s'"))}: ${cyan(italic('function'))} ${dim('} }')}${green(')')}
-
-A fallback command function can be defined as:
-
-  - A function passed to ${bold(green('tscli'))}${green('`')}${dim('...')}${green('`(')}${dim('{')} ${yellow('functions:')} ${dim('{')} ${bold(yellow("'*'"))}: ${cyan(italic('function'))} ${dim('} }')}${green(')')}
-
-Learn more about command functions at ${bold(cyan(`${DOCUMENTATION_URL}/command-functions`))}.
-`,
-
-  NoCommandFunction: `There is no command function provided for the ${bold(blue(`%s`))} command.
-
-A command function can be defined as either:
-
-  - A function named ${bold(yellow('%s'))} or ${bold(yellow('default'))} exported from ${bold(blue('%s.ts'))} or ${bold(blue('%s/index.ts'))}
-  - A function named ${bold(yellow('%s'))} exported from ${bold(blue('%s.ts'))} or ${bold(blue('%s/index.ts'))}
-  - A function passed to ${bold(green('tscli'))}${green('`')}${dim('...')}${green('`(')}${dim('{')} ${yellow('functions:')} ${dim('{')} ${bold(yellow("'%s'"))}: ${cyan(italic('function'))} ${dim('} }')}${green(')')}
-
-A fallback command function can be defined as:
-
-  - A function passed to ${bold(green('tscli'))}${green('`')}${dim('...')}${green('`(')}${dim('{')} ${yellow('functions:')} ${dim('{')} ${bold(yellow("'*'"))}: ${cyan(italic('function'))} ${dim('} }')}${green(')')}
-
-Learn more about command functions at ${bold(cyan(`${DOCUMENTATION_URL}/command-functions`))}.
-`,
-
-  NoCommandModuleExport: `The ${bold(blue(`%s`))} module in ${bold('%s')} does not export a command function.
-
-A command function can be defined as either:
-
-  - A function named ${bold(yellow('%s'))} or ${bold(yellow('default'))} exported from ${bold(blue('%s.ts'))} or ${bold(blue('%s/index.ts'))}
-  - A function named ${bold(yellow('%s'))} exported from ${bold(blue('%s.ts'))} or ${bold(blue('%s/index.ts'))}
-  - A function passed to ${bold(green('tscli'))}${green('`')}${dim('...')}${green('`(')}${dim('{')} ${yellow('functions:')} ${dim('{')} ${bold(yellow("'%s'"))}: ${cyan(italic('function'))} ${dim('} }')}${green(')')}
-
-A fallback command function can be defined as:
-
-  - A function passed to ${bold(green('tscli'))}${green('`')}${dim('...')}${green('`(')}${dim('{')} ${yellow('functions:')} ${dim('{')} ${bold(yellow("'*'"))}: ${cyan(italic('function'))} ${dim('} }')}${green(')')}
-
-Learn more about command functions at ${bold(cyan(`${DOCUMENTATION_URL}/command-functions`))}.
-`,
-
-  NoDenoDirectoryReadPermissions: 'Deno read permissions are required to change directory to %s',
-} as const
-
-export type CommandErrorMessage = (typeof CommandErrorMessage)[keyof typeof CommandErrorMessage]
-
-export const CommandType = {
-  ChangeDirectory: 'change-directory',
-  ChildProcess: 'child-process',
-  CommandFunction: 'command-function',
-  CommandHelp: 'help',
-} as const
-
-export type CommandType = (typeof CommandType)[keyof typeof CommandType]
-
-const COMMAND_FUNCTION_RESULT_KEYS = ['exitCode', 'output', 'stderr', 'stdout']
-
-export const CHANGE_DIRECTORY_COMMAND = 'cd'
-
-export const convertArgsToCommandFunctionArguments = (
-  args: string[],
-  optionDefinitions?: Map<string, OptionArgumentDefinition>,
-  positionalDefinitions?: Map<string, PositionalArgumentDefinition>,
-  restDefinition?: RestArgumentDefinition,
-) => {
-  const { values, positionals } = parseArgs({ args, options: optionDefinitions ? convertOptionArgumentDefinitionsIntoArgsParserOptions(optionDefinitions) : {}, strict: false })
-  const restArgumentName = restDefinition ? restDefinition.name : '_'
-  const restArgumentType = restDefinition && restDefinition.type ? restDefinition.type : 'array'
+export const parseCommandFunctionArguments = (args: string[], definition: CommandDefinition) => {
+  const options = definition.options ? parseCommandFunctionArgumentDefinitions(definition.options) : {}
+  const { values, positionals } = parseArgs({ args, options, strict: false })
+  const restArgumentName = definition.rest ? definition.rest.name : '_'
+  const restArgumentType = definition.rest && definition.rest.type ? definition.rest.type : 'array'
   const commandFunctionArguments: CommandFunctionArguments = {}
 
-  if (optionDefinitions) {
-    for (const [long, { type }] of optionDefinitions.entries()) {
+  if (definition.options) {
+    for (const [long, { type }] of definition.options.entries()) {
       const value = values[long]
 
       if (type && ['number', 'string'].includes(type)) {
@@ -177,8 +107,8 @@ export const convertArgsToCommandFunctionArguments = (
     }
   }
 
-  if (positionalDefinitions) {
-    for (const [name, { type }] of positionalDefinitions.entries()) {
+  if (definition.positionals) {
+    for (const [name, { type }] of definition.positionals.entries()) {
       if (positionals.length > 0) {
         const value = positionals.shift() as string
 
@@ -188,262 +118,184 @@ export const convertArgsToCommandFunctionArguments = (
   }
 
   if (positionals.length > 0) commandFunctionArguments[restArgumentName] = restArgumentType === 'string' ? positionals.join(' ') : positionals
-  else if (restDefinition && restArgumentType === 'string') commandFunctionArguments[restArgumentName] = ''
+  else if (definition.rest && restArgumentType === 'string') commandFunctionArguments[restArgumentName] = ''
 
-  return commandFunctionArguments // Object.fromEntries(Object.entries(commandFunctionArguments).map(([key, value]) => [key, value])) as CommandFunctionArguments
+  return commandFunctionArguments
 }
 
-export const convertOptionArgumentDefinitionsIntoArgsParserOptions = (flags: Map<string, OptionArgumentDefinition>) =>
-  [...flags].reduce((options, [long, { short, type }]) => {
-    const option: Record<string, string> = { type: type && ['number', 'string'].includes(type) ? 'string' : 'boolean' }
+export const parseCommandSequence = (source: string) => {
+  const flushCommand = () => {
+    const commandSource = command.trim()
 
-    if (short) option['short'] = short
+    if (commandSource && commandStart) {
+      const [name, ...args] = parseCommand(commandSource)
+      const parsedCommand: ParsedCommand = { ...commandStart, args, name, source: commandSource }
+      if (concurrent) concurrent.push(parsedCommand)
+      else sequence.push(parsedCommand)
+    }
 
-    return Object.assign(options, { [long]: option })
-  }, {})
+    command = ''
+    commandStart = undefined
+  }
+  const sequence: (ParsedCommand | ParsedCommand[])[] = []
+  let command = ''
+  let commandStart: { columnIndex: number; lineIndex: number } | undefined
+  let comment = false
+  let concurrent: ParsedCommand[] | undefined
+  let lineIndex = 0
+  let columnIndex = 0
 
-export const getCommandCategory = (name: string, run: Run) => [...run.cli.categories.entries()].find(([, commands]) => commands.includes(name))?.[0]!
+  for (let i = 0; i < source.length; i++) {
+    const character = source[i]
 
-export const isCommandFunctionOutput = (object: unknown): object is CommandFunctionOutput => {
-  if (!isObject(object)) return false
+    if (comment) {
+      if (character === EOL) comment = false
+    } else if (character === '#') {
+      comment = true
+      flushCommand()
+    } else if (character === '+' || character === EOL) {
+      if (character === '+' && source[i + 1] === '.') {
+        concurrent ??= []
+        flushCommand()
+        i++
+        columnIndex++
+      } else {
+        flushCommand()
 
-  const keys = Object.keys(object as {})
-
-  if (!keys.every((key) => COMMAND_FUNCTION_RESULT_KEYS.includes(key))) return false
-
-  const result = object as CommandFunctionOutput
-
-  if (keys.includes('exitCode') && !Number.isInteger(result.exitCode)) return false
-  if (keys.includes('stderr') && !(typeof result.stderr === 'string' || result.stderr instanceof Buffer)) return false
-  if (keys.includes('stdout') && !(typeof result.stdout === 'string' || result.stdout instanceof Buffer)) return false
-
-  return true
-}
-
-export const parseCommand = (command: string): [name: string, ...args: string[]] => {
-  const values: string[] = []
-  let quote: string | undefined
-  let token = false
-  let value = ''
-
-  for (const character of command) {
-    if (quote) {
-      if (character === quote) quote = undefined
-      else value += character
-    } else if (character === '"' || character === "'") {
-      quote = character
-      token = true
-    } else if (character === ' ' || character === '\t') {
-      if (token) {
-        values.push(value)
-        token = false
-        value = ''
+        if (concurrent) {
+          if (concurrent.length > 0) sequence.push(concurrent)
+          concurrent = undefined
+        }
       }
     } else {
-      token = true
-      value += character
+      if (!command.trim() && character?.trim()) commandStart = { columnIndex, lineIndex }
+
+      command += character
     }
+
+    if (character === EOL) {
+      lineIndex++
+      columnIndex = 0
+    } else columnIndex++
   }
 
-  if (token) values.push(value)
+  flushCommand()
 
-  return values as [name: string, ...args: string[]]
+  if (concurrent?.length) sequence.push(concurrent)
+
+  return sequence
 }
 
-const resolveCommandFunction = async (name: string, run: Run) => {
-  let commandFunction = run.configuration.functions?.[name] ?? run.moduleCommandFunctions?.[name]
+export const runCommand = async (context: CommandContext): Promise<CommandContext> => {
+  await runner.run(context, async () => {
+    const cliContext = context.path.at(-1) as CLIContext
+    const parentContext = context.path[1] as CommandSequenceContext
 
-  if (!commandFunction) {
-    const category = getCommandCategory(name, run)
-    const cliDirectoryPath = parse(run.cliScriptPath).dir
-    const possibleCommandModuleNames = [`${category}${sep}${name}.ts`, `${category}${sep}${name}${sep}index.ts`, `${name}.ts`, `${name}${sep}index.ts`]
-    let isCategoryModule = false
-    let module: { [name]?: CommandFunction; default?: CommandFunction } | undefined
-    let moduleExport: unknown
-    let moduleExportName: string | undefined
-    let moduleName: string
+    try {
+      if (context.type === ContextType.ChildProcess) {
+        const { error, exitCode, stderr, stdout } = await runChildProcess(
+          context,
+          parentContext.type === ContextType.Script ? (parentContext as ScriptContext).captureInput : false,
+          parentContext.type === ContextType.Script ? !!(parentContext as ScriptContext).captureOutput : false,
+          cliContext.env!,
+          cliContext.abortController.signal
+        )
 
-    for (const possibleModuleName of possibleCommandModuleNames) {
-      const modulePath = resolve(cliDirectoryPath, possibleModuleName)
-
-      moduleName = possibleModuleName
-
-      if (await isExistingFilePath(modulePath)) {
-        module = await import(modulePath)
-        moduleExportName = Object.hasOwn(module!, name) ? name : Object.hasOwn(module!, 'default') ? 'default' : undefined
-
-        if (moduleExportName) {
-          moduleExport = module![moduleExportName]
-
-          if (typeof moduleExport === 'function') {
-            commandFunction = module![moduleExportName] as CommandFunction
-            break
-          }
-        }
-      }
-    }
-
-    if (!commandFunction) {
-      const possibleCategoryModuleNames = [`${category}.ts`, `${category}${sep}index.ts`]
-
-      for (const possibleModuleName of possibleCategoryModuleNames) {
-        const modulePath = resolve(cliDirectoryPath, possibleModuleName)
-
-        moduleName = possibleModuleName
-
-        if (await isExistingFilePath(modulePath)) {
-          isCategoryModule = true
-          module = await import(modulePath)
-          moduleExportName = Object.hasOwn(module!, name) ? name : undefined
-
-          if (moduleExportName) {
-            moduleExport = module![moduleExportName]
-
-            if (typeof moduleExport === 'function') {
-              commandFunction = module![moduleExportName] as CommandFunction
-              break
-            }
-          }
-        }
-      }
-    }
-
-    if (commandFunction) {
-      run.moduleCommandFunctions ??= {}
-      run.moduleCommandFunctions[name] = commandFunction = moduleExport as CommandFunction
-    } else if (module) {
-      if (moduleExport !== undefined) throw format(CommandErrorMessage.InvalidCommandModuleExport, moduleExportName, moduleName!, cliDirectoryPath, name, name, name, name, category, category, name)
-      else {
-        throw isCategoryModule
-          ? format(CommandErrorMessage.NoCategoryModuleExport, moduleName!, cliDirectoryPath, name, name, category, category, name, name, name, name)
-          : format(CommandErrorMessage.NoCommandModuleExport, moduleName!, cliDirectoryPath, name, name, name, name, category, category, name)
-      }
-    }
-  }
-
-  return commandFunction
-}
-
-export const runCommand = async (command: string | [name: string, ...args: string[]], run: Run, script?: ScriptContext): Promise<CommandResult> => {
-  const [name, ...args] = Array.isArray(command) ? command : parseCommand(command)
-  const { values } = parseArgs({ args, options: HELP_PARSE_ARGS_OPTION, strict: false })
-  const type =
-    name === CHANGE_DIRECTORY_COMMAND
-      ? CommandType.ChangeDirectory
-      : values['help']
-        ? CommandType.CommandHelp
-        : run.cli.commands[name] && !(script?.parentCommand === name)
-          ? CommandType.CommandFunction
-          : CommandType.ChildProcess
-  let result: CommandResult = { command: [name, ...args], exitCode: 0, type }
-
-  switch (type) {
-    case CommandType.ChildProcess: {
-      try {
-        const runChildProcess = run.runtime === Runtime.Bun ? runChildProcessBun : run.runtime === Runtime.Deno ? runChildProcessDeno : runChildProcessNode
-
-        result = { ...result, ...(await runChildProcess(name, args, run, !!script?.capture.input, !!script?.capture.output)) }
-      } catch (e) {
-        if (Array.isArray(e) && e.length === 2 && Number.isInteger(e[1])) {
-          result.error = e[0]
-          result.exitCode = e[1]
-        } else {
-          result.error = e
-          result.exitCode = ExitCode.Failure
-        }
-
-        if (result.error instanceof Error && Object.hasOwn(result.error, 'code')) {
-          const { code } = result.error as ErrorWithCode
-
-          if (code === ErrorCode.NoEntity) result.exitCode = ExitCode.NotFound
-          else if (code === ErrorCode.Abort && run.abortSignal.aborted) delete result.error
-        }
-      }
-      break
-    }
-
-    case CommandType.CommandFunction: {
-      const commandFunction = await resolveCommandFunction(name, run)
-      let fallbackFunction: FallbackCommandFunction | undefined
-
-      if (!commandFunction) fallbackFunction = run.configuration.functions?.['*']
-
-      if (commandFunction || fallbackFunction) {
-        try {
-          const { options, positionals, rest } = run.cli.commands[name]!
-          const functionArguments = convertArgsToCommandFunctionArguments(args, options, positionals, rest)
-          const functionContext = {
-            command: [name, ...args],
-            get help() {
-              return composeCommandHelp(name, run)
-            },
-            script,
-            signal: run.abortSignal,
-          }
-          const functionOutput = await (commandFunction
-            ? commandFunction(functionArguments, functionContext as CommandFunctionContext)
-            : fallbackFunction!(name, functionArguments, functionContext as CommandFunctionContext))
-
-          result = {
-            ...result,
-            ...(functionOutput !== undefined
-              ? isCommandFunctionOutput(functionOutput)
-                ? functionOutput
-                : Number.isInteger(functionOutput)
-                  ? { exitCode: functionOutput as number }
-                  : { output: functionOutput }
-              : {}),
-          }
-        } catch (error) {
-          result.error = error
-          result.exitCode = ExitCode.Failure
+        if (error !== undefined) context.error = error
+        if (exitCode !== undefined) context.exitCode = exitCode
+        if (stderr || stdout) {
+          context.output = {}
+          if (stderr) (context.output as { stderr: Buffer }).stderr = stderr
+          if (stdout) (context.output as { stdout: Buffer }).stdout = stdout
         }
       } else {
-        const category = getCommandCategory(name, run)
+        if (context.args.help) {
+          const help = await composeCommandHelp(context)
 
-        result.error = format(CommandErrorMessage.NoCommandFunction, name, name, name, name, name, category, category, name)
-        result.exitCode = ExitCode.NotFound
-      }
-
-      break
-    }
-
-    case CommandType.CommandHelp: {
-      const output = composeCommandHelp(name, run)
-
-      result.type = CommandType.CommandHelp
-
-      if (!!script?.capture.output) result.output = output
-      else process.stdout.write(output)
-
-      break
-    }
-
-    case CommandType.ChangeDirectory: {
-      if (name === CHANGE_DIRECTORY_COMMAND) {
-        const [path] = args
-
-        if (path) {
-          if (run.runtime === Runtime.Deno && !(await hasDenoReadPermissions(path!))) {
-            result.error = format(CommandErrorMessage.NoDenoDirectoryReadPermissions, path)
-            result.exitCode = ExitCode.PermissionDenied
-          } else {
-            try {
-              chdir(path)
-            } catch (_) {
-              result.error = format(CommandErrorMessage.InvalidChangeDirectoryPath)
-              result.exitCode = ExitCode.NotFound
-            }
-          }
+          if (parentContext.type === ContextType.Script && parentContext.captureOutput) context.output = help
+          else process.stderr.write(help)
         } else {
-          result.error = format(CommandErrorMessage.InvalidChangeDirectoryPath)
-          result.exitCode = ExitCode.UsageError
+          const commandFunctionOutput = await (context as CommandFunctionContext).definition!.function!(context.args, context as CommandFunctionContext)
+
+          if (commandFunctionOutput !== undefined) {
+            if (Number.isInteger(commandFunctionOutput)) context.exitCode = commandFunctionOutput
+            else context.output = commandFunctionOutput
+          }
         }
       }
+    } catch (error) {
+      context.error = error
+      if (!context.exitCode) context.exitCode = ExitCode.Failure
+    }
+  })
 
-      break
+  if (context.exitCode === undefined) context.exitCode = 0
+
+  return context
+}
+
+export const runCommandSequence = async (context: CommandSequenceContext): Promise<CommandSequenceResult> => {
+  const { path, source, type } = context
+  const ancestorCommandFunctionContexts = (type === ContextType.Script ? path.filter(({ type }) => type === ContextType.CommandFunction) : []) as CommandFunctionContext[]
+  const ancestorCommandNames = ancestorCommandFunctionContexts.map(({ command }) => command.name)
+  const cliContext = path.at(-1) as CLIContext
+  const { commandSequence } = context
+  const { signal } = cliContext.abortController
+  const captureErrors = type === ContextType.Script ? context.captureErrors : false
+  const parseCommands = parseCommandSequence(source)
+  const failed: CommandContext[] = []
+  let exitCode = 0
+
+  for (const item of parseCommands) {
+    if (Array.isArray(item)) commandSequence.push(...(await Promise.all(item.map((command) => createCommandContext(command, context, cliContext, ancestorCommandNames)))))
+    else commandSequence.push(await createCommandContext(item, context, cliContext, ancestorCommandNames))
+  }
+
+  const allCommands = commandSequence.flat()
+
+  for (const commandContext of allCommands) {
+    const { name } = commandContext.command
+
+    if (commandContext.type === ContextType.ChildProcess) {
+      const executablePath = await getExecutablePath(name, cliContext.executablePaths)
+
+      if (!executablePath) throw new InvalidCommandNameError(name, commandContext)
+
+      commandContext.executablePath = executablePath
+    } else {
+      const commandDefinition = cliContext.commandDefinitions.get(name)!
+
+      if (!commandDefinition.function) throw new NoCommandFunctionProvidedError(name, commandContext)
     }
   }
 
-  return result
+  if (allCommands.findIndex(({ type }) => type === ContextType.ChildProcess) > -1 && !cliContext.env) {
+    const { envOverrides, preserveEnv } = cliContext
+
+    cliContext.env = { ...(envOverrides ?? {}) }
+
+    if (!cliContext.env['PATH'] && (getRuntime() !== Runtime.Deno || (await hasDenoPermissions({ env: ['PATH'] })))) cliContext.env['PATH'] = env['PATH']!
+
+    if (preserveEnv) cliContext.env = { ...(env as Record<string, string>), ...cliContext.env }
+  }
+
+  for (const item of commandSequence) {
+    if (signal.aborted) break
+
+    if (Array.isArray(item)) {
+      const concurrentCommandContexts = await Promise.all(item.map((context) => runCommand(context)))
+
+      failed.push(...concurrentCommandContexts.filter(({ error, exitCode }) => !!error || !!exitCode))
+    } else {
+      const context = await runCommand(item)
+
+      if (context.error || context.exitCode) failed.push(context)
+    }
+
+    if (failed.length > 0 && captureErrors !== true) break
+  }
+
+  if (failed.length > 0) exitCode = failed[0]!.exitCode || ExitCode.Failure
+
+  return { exitCode, failed }
 }

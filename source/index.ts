@@ -1,29 +1,42 @@
-import { sanitizeConfiguration } from './configuration.ts'
-import { executeRun, prepareRun, type Run } from './run.ts'
+import { runCLI } from './cli.ts'
+import { createCLIContext, createScriptContext } from './contexts.ts'
 import { runScript } from './scripts.ts'
-import { argv, bold, dim, EOL, ExitCode, italic } from './shared.ts'
-import type { Configuration } from './types.ts'
+import { callSiteToScriptLocation, getCallSites } from './shared.ts'
+import type { CLIConfiguration, CLIPromise, ScriptCaptureArguments, ScriptPromise } from './types.ts'
+export * from './types.ts'
 
-export const tscli = (strings: TemplateStringsArray, ...values: unknown[]) => {
-  let configuration: Configuration | undefined
+const tscli = (strings: TemplateStringsArray, ...values: unknown[]) => {
+  const context = createCLIContext(getCallSites()[1]!, String.raw(strings, ...values))
+  const { promise, resolve } = Promise.withResolvers()
+  let configuration: CLIConfiguration | undefined
 
-  queueMicrotask(() => {
-    run = prepareRun(argv as [string, string, ...string[]], String.raw(strings, ...values).trim(), configuration)
-    executeRun(run)
-  })
+  Error.prepareStackTrace = (_, callSites: NodeJS.CallSite[]) => callSites.map(callSiteToScriptLocation)
 
-  return (c: Configuration) => void (configuration = sanitizeConfiguration(c))
+  queueMicrotask(async () => await runCLI(context, configuration, resolve))
+
+  return Object.assign(promise, {
+    set: (c: CLIConfiguration) => {
+      configuration = c
+      return promise
+    }
+  }) as CLIPromise
 }
 
 tscli.$ = (strings: TemplateStringsArray, ...values: unknown[]) => {
-  const script = String.raw(strings, ...values)
+  const context = createScriptContext(getCallSites()[1]!, String.raw(strings, ...values))
+  const { promise, resolve } = Promise.withResolvers()
+  let capture = false
+  let captureArguments: ScriptCaptureArguments | undefined
 
-  if (!run) {
-    process.stderr.write(`The following ${bold('tscli.$')} script can only be run inside of a command function:${EOL.repeat(2)}${italic(`${dim('tscli.$`')}${script}${dim('`')}`)}${EOL.repeat(2)}`)
-    process.exit(ExitCode.UsageError)
-  }
+  queueMicrotask(async () => await runScript(context, capture, captureArguments, resolve))
 
-  return runScript(script, run)
+  return Object.assign(promise, {
+    capture: (c?: ScriptCaptureArguments) => {
+      capture = true
+      captureArguments = c
+      return promise
+    }
+  }) as ScriptPromise
 }
 
-let run: Run | undefined
+export { tscli }

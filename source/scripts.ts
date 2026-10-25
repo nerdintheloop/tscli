@@ -1,310 +1,228 @@
-import { runCommand } from './commands.ts'
-import type { Run } from './run.ts'
-import { bold, EOL, EOL_POSIX, ExitCode, isObject, normalizeLineBreaks, parse, sep, toString } from './shared.ts'
-import type { CommandResult, ScriptContext, ScriptOutputCaptureFunctionArguments, ScriptPromise } from './types.ts'
+import { runCommandSequence } from './commands.ts'
+import { composeRunErrorMessage, isAbortError } from './errors.ts'
+import { bold, capitalize, ExitCode, format, isObject, RunError, runner, SIGINT, toBuffer, toString } from './shared.ts'
+import type { CLIContext, CommandContext, CommandFunctionContext, CommandOutputStreams, ScriptCaptureArguments, ScriptContext, ScriptResult } from './types.ts'
 
-export const ScriptErrorsCapture = {
-  All: 'all',
-  First: 'first',
-} as const
-
-export type ScriptErrorsCapture = (typeof ScriptErrorsCapture)[keyof typeof ScriptErrorsCapture]
-
-export const ScriptOutputType = {
-  Buffers: 'buffers',
-  JSON: 'json',
-  Results: 'results',
-  Text: 'text',
-} as const
-
-export type ScriptOutputType = (typeof ScriptOutputType)[keyof typeof ScriptOutputType]
-
-export type ScriptResult = {
-  error?: unknown
-  errors?: unknown[]
-  exitCode: number
+export enum ScriptCaptureKey {
+  Errors = 'errors',
+  Input = 'input',
+  Output = 'output'
 }
 
-const resolveCommandError = (result: CommandResult) => {
-  let { error } = result
-
-  if (!error && result.stderr) {
-    const stderrString = String(result.stderr)
-
-    if (stderrString) error = stderrString
-  }
-
-  if (!error) {
-    let { command, exitCode } = result
-
-    error = `The command ${bold(command.join(' '))} exited with code ${exitCode}\n`
-  }
-
-  return error
+export enum ScriptOutputType {
+  Buffers = 'buffers',
+  JSON = 'json',
+  Text = 'text'
 }
 
-const determineScriptCommandName = (run: Run) => {
-  const cliDirectoryPath = parse(run.cliScriptPath).dir
-  const tscliPathName = new URL(import.meta.url).pathname
-  const commandFilePathLine = new Error().stack!.split('\n').find((line) => line.includes(cliDirectoryPath) && !line.includes(tscliPathName))
-  let name: string | undefined
+export class ScriptError extends RunError {
+  public override documentationPath = 'scripts'
+  public override documentationSubject = 'scripts'
 
-  if (commandFilePathLine) {
-    const nameString = commandFilePathLine
-      .slice(commandFilePathLine.indexOf(cliDirectoryPath) + cliDirectoryPath.length)
-      .split(sep)
-      .find((value) => !!value)
-
-    if (nameString) name = nameString.includes('.ts') ? nameString.slice(0, nameString.indexOf('.ts')) : nameString
+  public constructor(message: string) {
+    super(message)
   }
-
-  return name
 }
 
-export const parseScript = (raw: string) => {
-  const script = normalizeLineBreaks(raw.trim())
-  const scriptLength = script.length
-  const sequence: (string | string[])[] = []
-  let concurrent: string[] | undefined
-  let command = ''
-  let quote: string | undefined
+export class EmptyScriptError extends ScriptError {
+  private static readonly MESSAGE = `Empty script`
 
-  for (let i = 0; i < scriptLength; i++) {
-    const character = script[i]
+  public constructor() {
+    super(EmptyScriptError.MESSAGE)
+  }
+}
 
-    if (quote) {
-      command += character
-      if (character === quote) quote = undefined
-    } else if (character === '#') {
-      const nextLineBreakIndex = script.indexOf(EOL_POSIX, i)
+export class InvalidCaptureKeyError extends ScriptError {
+  private static readonly MESSAGE_TEMPLATE = `Invalid script capturing value: ${bold('%s')}. Only ${bold('errors')}, ${bold('input')} and/or ${bold('output')} are expected.`
+  public key: string
 
-      i = nextLineBreakIndex === -1 ? scriptLength - 1 : nextLineBreakIndex - 1
-    } else if (character === '+') {
-      const isConcurrentOperator = script[i + 1] === '.'
+  public constructor(key: string) {
+    super(format(InvalidCaptureKeyError.MESSAGE_TEMPLATE, key))
+    this.key = key
+  }
+}
 
-      command = command.trim()
+export class InvalidCaptureObjectError extends ScriptError {
+  private static readonly MESSAGE = `Invalid script capturing value. An object containing values for ${bold('errors')}, ${bold('input')} and/or ${bold('output')} is expected.`
 
-      if (isConcurrentOperator) {
-        if (!concurrent) concurrent = []
+  public constructor() {
+    super(InvalidCaptureObjectError.MESSAGE)
+  }
+}
 
-        if (command) {
-          concurrent.push(command)
-          command = ''
-        }
+export class InvalidCaptureValueError extends ScriptError {
+  private static readonly MESSAGE_TEMPLATE = `Invalid script ${bold('%s')} capturing value`
+  public key: string
 
-        i++
-      } else if (command) {
-        if (concurrent) {
-          if (concurrent.length > 0) {
-            concurrent.push(command)
-            sequence.push(concurrent)
-          } else sequence.push(command)
+  public constructor(key: string) {
+    super(format(InvalidCaptureValueError.MESSAGE_TEMPLATE, key))
+    this.key = key
+  }
+}
 
-          concurrent = undefined
-        } else sequence.push(command)
+export class OrphanedScriptError extends ScriptError {
+  private static readonly MESSAGE = `Scripts must be run inside of command functions`
 
-        command = ''
-      } else if (concurrent) {
-        if (concurrent.length > 0) sequence.push(concurrent.length === 1 ? (concurrent[0] as string) : concurrent)
-        concurrent = undefined
+  public constructor() {
+    super(OrphanedScriptError.MESSAGE)
+  }
+}
+
+export const runScript = async (context: ScriptContext, capture: boolean, captureArguments: ScriptCaptureArguments | undefined, resolve: (exitCode: ScriptResult) => void) => {
+  const parentCommandContext = runner.getStore() as CommandFunctionContext | undefined
+  let failedCommandContexts: CommandContext[] | undefined
+  let result: ScriptResult = { exitCode: 0 }
+  let uncapturedError: unknown
+
+  await runner.run(context, async () => {
+    try {
+      if (!parentCommandContext) throw new OrphanedScriptError()
+
+      context.path.push(...parentCommandContext.path)
+
+      if (context.source.trim() === '') throw new EmptyScriptError()
+
+      if (capture) {
+        context.captureErrors = 'first'
+        context.captureOutput = true
       }
-    } else if (character === EOL_POSIX) {
-      command = command.trim()
 
-      if (command) {
-        if (concurrent && concurrent.length > 0) {
-          concurrent.push(command)
-          sequence.push(concurrent)
-        } else sequence.push(command)
-      } else if (concurrent && concurrent.length > 0) sequence.push(concurrent.length === 1 ? (concurrent[0] as string) : concurrent)
+      if (captureArguments !== undefined) {
+        if (isObject(captureArguments)) {
+          const scriptCaptureKeys = Object.values(ScriptCaptureKey)
 
-      command = ''
-      concurrent = undefined
-    } else {
-      command += character
-      if (character === '"' || character === "'") quote = character
+          for (const [key, value] of Object.entries(captureArguments)) {
+            if (scriptCaptureKeys.includes(key as ScriptCaptureKey)) {
+              if (typeof value === 'boolean') context[`capture${capitalize(key)}` as 'captureErrors' | 'captureInput' | 'captureOutput'] = value
+              else if (key === ScriptCaptureKey.Output && [ScriptOutputType.Buffers, ScriptOutputType.JSON, ScriptOutputType.Text].includes(value as ScriptOutputType)) context.captureOutput = value
+              else throw new InvalidCaptureValueError(key)
+            } else throw new InvalidCaptureKeyError(key)
+          }
+        } else throw new InvalidCaptureObjectError()
+      }
+
+      const { exitCode, failed } = await runCommandSequence(context)
+
+      failedCommandContexts = failed
+      if (!result.exitCode) result.exitCode = exitCode
+    } catch (e) {
+      if (e instanceof RunError) uncapturedError = e
+      else if (context.captureErrors === true) {
+        result.errors ??= []
+        result.errors.push(e)
+      } else if (context.captureErrors === 'first' && !result.error) result.error = e
+      else uncapturedError = e
+    }
+  })
+
+  if (uncapturedError && result.exitCode === ExitCode.SignalOffset + SIGINT && isAbortError(uncapturedError)) uncapturedError = undefined
+
+  if (!uncapturedError && failedCommandContexts && failedCommandContexts.length > 0) {
+    let errors = failedCommandContexts.filter(({ error }) => !!error).map(({ error }) => error)
+
+    if (!result.exitCode) result.exitCode = failedCommandContexts[0]?.exitCode ?? ExitCode.Failure
+
+    if (errors.length > 0) uncapturedError = errors.find((error) => error instanceof RunError)
+
+    if (!uncapturedError) {
+      if (errors.length > 0) {
+        if (context.captureErrors === true) {
+          result.errors ??= []
+          result.errors.push()
+        } else {
+          const [firstError, ...otherErrors] = errors
+
+          if (context.captureErrors === 'first' && !result.error) {
+            result.error = firstError
+
+            if (otherErrors.length > 0) uncapturedError = otherErrors[0]
+          } else uncapturedError = firstError
+
+          if (uncapturedError) {
+            const commandContext = failedCommandContexts.find((context) => context.error === uncapturedError)
+            const runError = new RunError()
+
+            runError.cause = uncapturedError
+            if (commandContext) runError.context = commandContext
+            if (uncapturedError instanceof Error) runError.message = uncapturedError.message
+
+            uncapturedError = runError
+          }
+        }
+      }
     }
   }
 
-  if (quote) command += quote
+  if (uncapturedError) {
+    let runError = uncapturedError instanceof RunError ? uncapturedError : undefined
 
-  command = command.trim()
+    if (!runError) {
+      runError = new RunError()
+      runError.context = context
+      if (uncapturedError instanceof Error) runError.message = uncapturedError.message
+    }
 
-  if (command) {
-    if (concurrent && concurrent.length > 0) {
-      concurrent.push(command)
-      sequence.push(concurrent)
-    } else sequence.push(command)
-  } else if (concurrent && concurrent.length > 0) sequence.push(concurrent.length === 1 ? (concurrent[0] as string) : concurrent)
+    process.stderr.write(await composeRunErrorMessage(runError))
 
-  return sequence
-}
+    if (parentCommandContext) {
+      const cliContext = context.path.at(-1) as CLIContext
 
-export const runScript = (script: string, run: Run): ScriptPromise => {
-  const commands = parseScript(script)
-  const context: ScriptContext = { capture: { errors: false, input: false, output: false }, script, parentCommand: determineScriptCommandName(run)! }
-  const promise = (async () => {
-    await null
+      if (!cliContext.abortController.signal.aborted) cliContext.abortController.abort()
+    }
 
-    const { capture } = context
-    const result: ScriptResult = { exitCode: 0 }
+    process.exit(result.exitCode || runError.exitCode)
+  }
 
-    if (capture.output) context.commandResults = []
+  const { captureOutput, commandSequence } = context
 
-    for (const item of commands) {
-      if (run.abortSignal.aborted) break
+  if (captureOutput) {
+    const commands = commandSequence.flat()
 
-      if (Array.isArray(item)) {
-        const concurrentCommandResults = await Promise.all((item as string[]).map((command) => runCommand(command, run, context)))
-        const errorResults = concurrentCommandResults.filter(({ error, exitCode }) => error || exitCode)
+    if (captureOutput === true) result.commands = commands
+    else {
+      const stderrOutput: unknown[] = []
+      const stdoutOutput: unknown[] = []
 
-        if (capture.output) context.commandResults!.push(...concurrentCommandResults)
-
-        if (errorResults.length > 0) {
-          const firstErrorResult = errorResults[0]!
-
-          if (!result.exitCode) result.exitCode = firstErrorResult.exitCode || ExitCode.Failure
-
-          if (capture.errors === ScriptErrorsCapture.All) {
-            result.errors ??= []
-            result.errors.push(...errorResults.map(resolveCommandError))
-          } else {
-            const error = resolveCommandError(firstErrorResult)
-
-            if (capture.errors === ScriptErrorsCapture.First) {
-              result.error = error
-              break
-            } else throw error
-          }
+      for (const { output } of commands) {
+        if (output) {
+          if (isObject(output) && (Object.hasOwn(output, 'stderr') || Object.hasOwn(output, 'stdout'))) {
+            const { stderr, stdout } = output as CommandOutputStreams
+            if (stderr) stderrOutput.push(stderr)
+            if (stdout) stdoutOutput.push(stdout)
+          } else stdoutOutput.push(output)
         }
+      }
+
+      if (captureOutput === ScriptOutputType.Buffers) {
+        result.stderr = stderrOutput.reduce((buffer: Buffer, item) => Buffer.concat([buffer, toBuffer(item)]), Buffer.alloc(0))
+        result.stdout = stdoutOutput.reduce((buffer: Buffer, item) => Buffer.concat([buffer, toBuffer(item)]), Buffer.alloc(0))
       } else {
-        const commandResult = await runCommand(item as string, run, context)
+        const errors = stderrOutput.reduce((text: string, item) => text + toString(item), '')
+        const strings = stdoutOutput.map((item) => toString(item))
 
-        if (capture.output) context.commandResults!.push(commandResult)
+        if (errors.length > 0) process.stderr.write(errors)
 
-        if (commandResult.error || commandResult.exitCode) {
-          const error = resolveCommandError(commandResult)
-
-          if (!result.exitCode) result.exitCode = commandResult.exitCode || ExitCode.Failure
-
-          if (capture.errors === ScriptErrorsCapture.All) {
-            result.errors ??= []
-            result.errors.push(error)
-          } else if (capture.errors === ScriptErrorsCapture.First) {
-            result.error = error
-            break
-          } else throw error
-        }
-      }
-    }
-
-    if (capture.output) {
-      switch (capture.output) {
-        case ScriptOutputType.Buffers: {
-          let stderrBuffer = Buffer.alloc(0)
-          let stdoutBuffer = Buffer.alloc(0)
-
-          for (const { output, stderr, stdout } of context.commandResults!) {
-            if (stderr) stderrBuffer = Buffer.concat([stderrBuffer, stderr instanceof Buffer ? stderr : Buffer.from(stderr)])
-            if (stdout) stdoutBuffer = Buffer.concat([stdoutBuffer, stderr instanceof Buffer ? stderr : Buffer.from(stdout)])
-            else if (output) stdoutBuffer = Buffer.concat([stdoutBuffer, output instanceof Buffer ? output : Buffer.from(toString(output))])
-          }
-
-          return { ...result, stderr: stderrBuffer, stdout: stdoutBuffer }
-        }
-
-        case ScriptOutputType.Results:
-          return result
-
-        case ScriptOutputType.JSON: {
-          const strings: string[] = []
+        if (captureOutput === ScriptOutputType.JSON) {
           let json: JSON | JSON[] = []
-
-          for (const { output, stderr, stdout } of context.commandResults!) {
-            const stderrString = stderr ? (stderr instanceof Buffer ? stderr.toString() : toString(stderr)) : ''
-            const stdoutString = stdout
-              ? stdout instanceof Buffer
-                ? stdout.toString()
-                : toString(stdout)
-                  ? output
-                    ? output instanceof Buffer
-                    : (output as Buffer).toString()
-                  : toString(output)
-              : ''
-
-            if (stderrString) strings.push(String(stderrString))
-            if (stdoutString) strings.push(String(stdoutString))
-          }
 
           for (const string of strings) {
             try {
               json.push(JSON.parse(string))
             } catch (error) {
               process.stderr.write(toString(error))
+              break
             }
           }
 
           if (json.length === 1) json = json[0]!
 
-          return { ...result, json }
-        }
-
-        case ScriptOutputType.Text: {
-          const textStrings: string[] = []
-
-          for (const { output, stderr, stdout } of context.commandResults!) {
-            const stdoutString = stdout
-              ? stdout instanceof Buffer
-                ? stdout.toString()
-                : toString(stdout)
-                  ? output
-                    ? output instanceof Buffer
-                    : (output as Buffer).toString()
-                  : toString(output)
-              : ''
-
-            if (stderr && !capture.errors) process.stderr.write(stderr instanceof Buffer ? stderr.toString() : toString(stdout))
-            if (stdoutString) textStrings.push(String(stdoutString))
-          }
-
-          return { ...result, text: textStrings.join('') }
-        }
+          result.json = json as JSON
+        } else result.text = strings.join('')
       }
     }
+  }
 
-    return result
-  })()
+  if ((result.error || result.errors) && !result.exitCode) result.exitCode === ExitCode.Failure
 
-  return Object.assign(promise, {
-    // TODO: Throw error for bad arguments?
-    capture: (args?: ScriptOutputCaptureFunctionArguments) => {
-      const { capture } = context
-
-      capture.errors = ScriptErrorsCapture.First
-      capture.output = ScriptOutputType.Results
-
-      if (args) {
-        if (isObject(args)) {
-          const { errors, input, output } = args
-
-          if (errors !== undefined) {
-            if (typeof errors === 'boolean') capture.errors = errors ? ScriptErrorsCapture.All : false
-            else process.stderr.write(`Invalid errors value: ${bold(toString(errors))}${EOL}`)
-          }
-
-          if (input !== undefined) {
-            if (input === true) capture.input = true
-            else if (input !== false) process.stderr.write(`Invalid input value: ${bold(toString(input))}${EOL}`)
-          }
-
-          if (output !== undefined) {
-            if (output === false || Object.values(ScriptOutputType).includes(output)) capture.output = output
-            else process.stderr.write(`Invalid output value: ${bold(toString(output))}${EOL}`)
-          }
-        } else process.stderr.write(`Invalid capture arguments value: ${bold(toString(args))}${EOL}`)
-      }
-
-      return promise
-    },
-  }) as ScriptPromise
+  resolve(result)
 }

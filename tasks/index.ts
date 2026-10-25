@@ -1,34 +1,47 @@
+import { resolve } from 'node:path'
+import { chdir } from 'node:process'
 import { tscli } from '../source/index.ts'
-import { green, LogMessageIcon, red, yellow } from './Utilities'
+import { build } from './build.ts'
+import { develop } from './develop.ts'
+import { publish } from './publish.ts'
+import { green, Icon, red, yellow } from './shared.ts'
+import { cd, cp, log, mkdir, rmdir } from './utilities.ts'
 
-tscli`
+chdir(resolve(import.meta.dir, '..'))
+
+await tscli`
+@ tscli
 
 Main:
 
-  build Builds npm package
+  build Build the tscli npm package
 
-  publish Publishes package to the npm registry
-    . token The npm registry access token
+  publish Publish the tscli npm package
+    . token The npm publish token
+
+  develop Watch for file changes and check/format saved files
 
 Utilities:
 
-  cp Copies files in project
+  cd Change the current working directory
+    . path The absolute or relative directory path
+
+  cp Copy files and directories
     ...paths The source path(s) and destination path
 
-  log Logs a message with an icon and label
-    --error -e Writes to stderr and uses the error icon: ${red(LogMessageIcon.Error)}
-    --success -s Uses the success icon: ${green(LogMessageIcon.Success)}
-    --wait -w Uses the wait icon: ${yellow(LogMessageIcon.Wait)}
-    . label The label
+  log Log a message with an icon and label
+    --error -e Write to stderr and uses the error icon: ${red(Icon.Error)}
+    --success -s Use the success icon: ${green(Icon.Success)}
+    --wait -w Use the wait icon: ${yellow(Icon.Wait)}
     ...message string The log message
 
-  mkdir Makes directories in project
+  mkdir Create directories
     ...paths The directory paths
 
-  rmdir Removes directories from project
+  rmdir Remove directories without files
     ...paths The directory paths
 
-`({
-  alias: 'tscli',
-  runtime: 'bun',
+`.set({
+  functions: { build, cd, cp, develop, log, mkdir, publish, rmdir },
+  runtime: 'bun'
 })

@@ -1,128 +1,89 @@
-import { stat } from 'node:fs/promises'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { spawn, type SpawnOptions } from 'node:child_process'
+import { once } from 'node:events'
+import { readFile } from 'node:fs/promises'
 import { constants, EOL } from 'node:os'
-import { resolve } from 'node:path'
-import { platform } from 'node:process'
-import { format } from 'node:util'
-
+import { parse } from 'node:path'
+import { argv } from 'node:process'
+import { format, type CallSiteObject } from 'node:util'
+import type { Context, ScriptLocation } from './types.ts'
+export { Buffer } from 'node:buffer'
+export { stat } from 'node:fs/promises'
+export { join, relative, resolve, sep } from 'node:path'
+export { env, exit, platform, ppid } from 'node:process'
+export { pathToFileURL } from 'node:url'
+export { getCallSites, parseArgs, type ParseArgsConfig, type ParseArgsOptionsConfig } from 'node:util'
+export { argv, EOL, format, once, parse, readFile, SIGINT, spawn, type CallSiteObject, type SpawnOptions }
 const { SIGINT } = constants.signals
 
-export { Buffer } from 'node:buffer'
-export { spawn, type SpawnOptions } from 'node:child_process'
-export { writeFile } from 'node:fs/promises'
-export { parse, sep } from 'node:path'
-export { argv, chdir, env, default as process } from 'node:process'
-export { pathToFileURL } from 'node:url'
-export { parseArgs, type ParseArgsConfig, type ParseArgsOptionsConfig } from 'node:util'
-export { constants, EOL, format, platform, resolve, SIGINT, stat }
-
-export const ANSICode = {
-  Blue: 94,
-  Bold: 1,
-  Cyan: 96,
-  Dim: 2,
-  Green: 92,
-  Italic: 3,
-  Magenta: 95,
-  Red: 91,
-  RemoveBoldOrDim: 22,
-  RemoveColor: 39,
-  RemoveItalic: 23,
-  Reset: 0,
-  Yellow: 93,
-} as const
-
-export type ANSICode = (typeof ANSICode)[keyof typeof ANSICode]
-
-export type ChildProcessOutput = {
-  error?: unknown
-  exitCode: number
-  stderr?: Buffer
-  stdout?: Buffer
+enum ANSICode {
+  Blue = 94,
+  Bold = 1,
+  Cyan = 96,
+  Dim = 2,
+  Green = 92,
+  Italic = 3,
+  Red = 91,
+  RemoveBoldOrDim = 22,
+  RemoveColor = 39,
+  RemoveItalic = 23,
+  Reset = 0,
+  Yellow = 93
 }
 
-export const DocumentationPath = {
-  Categories: '/categories',
-  CLI: '/cli-definition',
-  CLICommands: '/cli-commands',
-  CLIVariables: '/cli-variables',
-  CommandAliases: '/command-aliases',
-  CommandDefinitions: '/command-definitions',
-  CommandFunctions: '/command-functions',
-  Installation: '/installation',
-  Introduction: '',
-  OptionArguments: '/option-arguments',
-  PositionalArguments: '/positional-arguments',
-  RestArgument: '/rest-argument',
-  Run: '/run',
-  Scripts: '/scripts',
-  ShellAliases: '/shell-aliases',
-} as const
+export enum ContextType {
+  CLI = 'cli',
+  CommandFunction = 'command-function',
+  ChildProcess = 'child-process',
+  Script = 'script'
+}
 
-export type DocumentationPath = (typeof DocumentationPath)[keyof typeof DocumentationPath]
+export enum ExitCode {
+  Failure = 1,
+  UsageError = 2,
+  PermissionDenied = 13,
+  NotFound = 127,
+  SignalOffset = 128
+}
 
-export const ErrorCode = {
-  Abort: 'ABORT_ERR',
-  NoEntity: 'ENOENT',
-} as const
+export enum Runtime {
+  Bun = 'bun',
+  Deno = 'deno',
+  Node = 'node'
+}
 
-export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode]
+export enum Shell {
+  Bash = 'bash',
+  CommandPrompt = 'cmd',
+  Fish = 'fish',
+  Posix = 'sh',
+  PowerShell = 'ps',
+  Zsh = 'zsh'
+}
 
-export const ExitCode = {
-  Failure: 1,
-  UsageError: 2,
-  PermissionDenied: 13,
-  NotFound: 127,
-  SignalOffset: 128,
-} as const
+export class RunError extends Error {
+  private static readonly DEFAULT_MESSAGE = `Unhandled error`
+  public columnIndex: number | undefined
+  public context: Context
+  public documentationPath: string | undefined
+  public documentationSubject = 'tscli'
+  public exitCode = ExitCode.Failure
+  public lineIndex: number | undefined
 
-export type ExitCode = (typeof ExitCode)[keyof typeof ExitCode]
+  public constructor(message = RunError.DEFAULT_MESSAGE, lineIndex?: number, columnIndex?: number) {
+    super()
+    this.columnIndex = columnIndex
+    this.context = runner.getStore() as Context
+    this.lineIndex = lineIndex
+    this.message = message
+  }
+}
 
-export const RegularExpression = {
-  CommandName: /^[a-z0-9][a-z0-9_-]*$/,
-  DefinitionLineCommand: /^\s*([A-Za-z0-9][A-Za-z0-9_-]*)(\*)?(?:\s+([^#]*?))?\s*(?=#|$)/,
-  DefinitionLineOptionArgument: /^\s*--([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s+-([a-zA-Z0-9])?)?(?:\s+(number|string))?(?:\s+(.+?))?\s*$/,
-  DefinitionLinePositionalArgument: /^\s*\.\s*([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s+(number))?(?:\s+(.+?))?\s*$/,
-  DefinitionLineRestArgument: /^\s*\.{3}([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s+(string))?(?:\s+(.+?))?\s*$/,
-} as const
-
-export type RegularExpression = (typeof RegularExpression)[keyof typeof RegularExpression]
-
-export const Runtime = {
-  Bun: 'bun',
-  Deno: 'deno',
-  Node: 'node',
-} as const
-
-export type Runtime = (typeof Runtime)[keyof typeof Runtime]
-
-export const Shell = {
-  Bash: 'bash',
-  CommandPrompt: 'cmd',
-  Default: 'sh',
-  PowerShell: 'ps',
-  Zsh: 'zsh',
-} as const
-
-export type Shell = (typeof Shell)[keyof typeof Shell]
-
-export const Stdio = {
-  Ignore: 'ignore',
-  Inherit: 'inherit',
-  Pipe: 'pipe',
-  Piped: 'piped',
-} as const
-
-export type Stdio = (typeof Stdio)[keyof typeof Stdio]
-
-export const ANSI_ESCAPE = '\x1b'
+const ANSI_ESCAPE = '\x1b'
 
 export const COLLAPSE_WHITESPACE_REGEX = /\s+/g
 
 export const DOCUMENTATION_URL = 'https://tscli.nerdintheloop.com'
-
-export const EOL_POSIX = '\n'
-
-export const EOL_WINDOWS = '\r\n'
 
 export const ansi = (code: ANSICode) => `${ANSI_ESCAPE}[${code}m`
 
@@ -138,50 +99,90 @@ export const cyan = (string: string) => `${ansi(ANSICode.Cyan)}${string}${ansi(A
 
 export const dim = (string: string) => `${ansi(ANSICode.Dim)}${string}${ansi(ANSICode.RemoveBoldOrDim)}`
 
-export const firstExistingFilePath = async (...filePaths: string[]) => {
-  for (const filePath of filePaths) {
-    if (await isExistingFilePath(filePath)) return filePath
-  }
-
-  return undefined
-}
-
-const getPathStats = async (path: string) => {
-  try {
-    return await stat(path)
-  } catch (_) {
-    return undefined
-  }
-}
-
-export const getProjectExecutablePath = (name: string) => {
-  const executablesDirectoryPath = resolve(new URL('../..', import.meta.url).pathname, '.bin')
-  const possibleExecutablePaths = [resolve(executablesDirectoryPath, name)]
-
-  if (platform === 'win32') possibleExecutablePaths.unshift(resolve(executablesDirectoryPath, `${name}.cmd`), resolve(executablesDirectoryPath, `${name}.exe`))
-
-  return firstExistingFilePath(...possibleExecutablePaths)
-}
+export const getRuntime = () => parse(argv[0]!).name as Runtime
 
 export const green = (string: string) => `${ansi(ANSICode.Green)}${string}${ansi(ANSICode.RemoveColor)}`
 
-export const isExistingFilePath = async (path: string) => (await getPathStats(path))?.isFile() ?? false
+export const hasDenoPermissions = async (values: Record<string, string[]>) =>
+  (
+    await Promise.all(
+      Object.entries(values).map(async ([name, values]) =>
+        Promise.all(values.map(async (value) => Deno.permissions.query({ name, [name === 'env' ? 'variable' : name === 'read' ? 'path' : 'command']: value } as Deno.PermissionDescriptor)))
+      )
+    )
+  )
+    .flat()
+    .every(({ state }) => state === 'granted')
+
+export const indexOfLineAndColumnIndices = (source: string, lineIndex: number, columnIndex: number): number => {
+  const lines = source.split(EOL)
+
+  if (lineIndex < 0 || lineIndex >= lines.length) return -1
+
+  if (columnIndex < 0 || columnIndex >= lines[lineIndex]!.length) return -1
+
+  return lines.slice(0, lineIndex).join(EOL).length + columnIndex
+}
 
 export const isObject = (value: unknown) => typeof value === 'object' && value !== null && !Array.isArray(value)
 
-export const isProjectDirectoryPath = async (path: string, runtime: string) =>
-  (runtime === Runtime.Deno && (await isExistingFilePath(resolve(path, 'deno.json')))) || (await isExistingFilePath(resolve(path, 'package.json')))
-
 export const italic = (string: string) => `${ansi(ANSICode.Italic)}${string}${ansi(ANSICode.RemoveItalic)}`
 
-export const magenta = (string: string) => `${ansi(ANSICode.Magenta)}${string}${ansi(ANSICode.RemoveColor)}`
+export const lineAndColumnIndicesOf = (source: string, at: number | string): { columnIndex: number; lineIndex: number } => {
+  const startIndex = typeof at === 'number' ? at : source.indexOf(at)
 
-export const normalizeLineBreaks = (line: string) => line.replaceAll(EOL_WINDOWS, EOL_POSIX)
+  if (startIndex < 0) return { columnIndex: 0, lineIndex: 0 }
+
+  const before = source.slice(0, startIndex)
+
+  return { columnIndex: startIndex - before.lastIndexOf(EOL) - 1, lineIndex: before.split(EOL).length - 1 }
+}
+
+export const callSiteToScriptLocation = (callSite: CallSiteObject | NodeJS.CallSite) => {
+  let location: ScriptLocation
+
+  if ((callSite as NodeJS.CallSite).getThis) {
+    const cs = callSite as NodeJS.CallSite
+
+    location = { columnIndex: cs.getColumnNumber()! - 1, functionName: cs.getFunctionName()!, lineIndex: cs.getLineNumber()! - 1, scriptPath: cs.getScriptNameOrSourceURL() || '' }
+  } else {
+    const { columnNumber, functionName, lineNumber, scriptName } = callSite as CallSiteObject
+
+    location = { columnIndex: columnNumber - 1, functionName, lineIndex: lineNumber - 1, scriptPath: scriptName }
+  }
+
+  if (location.functionName === 'starDefault' && getRuntime() === Runtime.Bun) location.functionName = 'default'
+
+  if (location.scriptPath.startsWith('file://')) location.scriptPath = new URL(location.scriptPath).pathname
+
+  return location
+}
+
+export const readTextFile = async (path: string) => (getRuntime() !== Runtime.Deno || (await hasDenoPermissions({ read: [path] })) ? await readFile(path, { encoding: 'utf8' }) : undefined)
 
 export const red = (string: string) => `${ansi(ANSICode.Red)}${string}${ansi(ANSICode.RemoveColor)}`
 
-export const splitLineOnLineBreaks = (line: string) => normalizeLineBreaks(line).split(EOL_POSIX)
+export const runner = new AsyncLocalStorage<Context>()
 
-export const toString = (value: unknown) => format('%s', value)
+export const spawnAsync = async (command: string, args: string[] = [], options: SpawnOptions = {}) => {
+  const childProcess = spawn(command, args, options)
+  let stderr = Buffer.alloc(0)
+  let stdout = Buffer.alloc(0)
+
+  if (options.stdio) {
+    if (options.stdio[1] === 'pipe') childProcess.stdout!.on('data', (buffer: Buffer) => void (stdout = Buffer.concat([stdout, buffer])))
+    if (options.stdio[2] === 'pipe') childProcess.stderr!.on('data', (buffer: Buffer) => void (stderr = Buffer.concat([stderr, buffer])))
+  }
+
+  const [exitCode, error] = await once(childProcess, 'close')
+
+  return { error, exitCode, stderr, stdout } as { error: unknown; exitCode: number; stderr: Buffer; stdout: Buffer }
+}
+
+export const toBuffer = (value: unknown) => (value instanceof Buffer ? value : Buffer.from(typeof value === 'string' ? value : toString(value)))
+
+export const toString = (value: unknown) => (typeof value === 'string' ? (value.trim() === '' ? `"${value}"` : value) : Buffer.isBuffer(value) ? value.toString() : format('%s', value))
+
+export const url = (url: string) => `\x1b]8;;${url}\x1b\\${url}\x1b]8;;\x1b\\`
 
 export const yellow = (string: string) => `${ansi(ANSICode.Yellow)}${string}${ansi(ANSICode.RemoveColor)}`

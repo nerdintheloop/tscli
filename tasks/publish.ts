@@ -1,9 +1,9 @@
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { EOL } from 'node:os'
 import { resolve } from 'node:path'
-import { chdir } from 'node:process'
-import { tscli } from '../../source/index.ts'
-import { bold } from '../Utilities/log'
+import { cwd } from 'node:process'
+import { tscli } from '../source/index.ts'
+import { bold } from './shared.ts'
 
 type PublishTaskFunctionArguments = {
   token: string
@@ -14,10 +14,6 @@ export const publish = async ({ token }: PublishTaskFunctionArguments) => {
     await tscli.$`log -rXl publish An npm registry access token is required`
     return 1
   }
-
-  const projectDirectoryPath = new URL('../..', import.meta.url).pathname
-
-  chdir(projectDirectoryPath)
 
   const currentBranch = (await tscli.$`git branch --show-current`.capture({ output: 'text' })).text.trim()
 
@@ -34,7 +30,11 @@ export const publish = async ({ token }: PublishTaskFunctionArguments) => {
     return 1
   }
 
-  const packageJSON = JSON.parse(await readFile(resolve(projectDirectoryPath, 'package.json'), { encoding: 'utf8' }))
+  const packageJSON = JSON.parse(
+    await readFile(resolve(cwd(), 'package.json'), {
+      encoding: 'utf8'
+    })
+  )
   const { version } = packageJSON
   const tagIndex = (await tscli.$`git tag`.capture({ output: 'text' })).text
     .trim()
@@ -53,7 +53,7 @@ export const publish = async ({ token }: PublishTaskFunctionArguments) => {
 
   if (exitCode) return exitCode
 
-  const buildDirectoryPath = resolve(projectDirectoryPath, 'build')
+  const buildDirectoryPath = resolve(cwd(), 'build')
 
   await writeFile(resolve(buildDirectoryPath, '.npmrc'), `//registry.npmjs.org/:_authToken=${token}`)
 

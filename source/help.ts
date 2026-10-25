@@ -1,11 +1,10 @@
-import { type Run } from './run.ts'
-import { bold, collapseWhitespace, dim, EOL, italic, parse, type ParseArgsOptionsConfig, platform, process, Runtime } from './shared.ts'
+import { bold, collapseWhitespace, dim, EOL, getRuntime, italic, parse, platform, Runtime, Shell, url, type ParseArgsOptionsConfig } from './shared.ts'
+import { determineWindowsShell } from './shell.ts'
+import type { CLIContext, CommandDefinition, CommandFunctionContext } from './types.ts'
 
 export const DEFAULT_DESCRIPTION = 'No description provided'
 
-export const INDENT_SPACE_COUNT = 2
-
-const HELP_OPTION_DESCRIPTION = 'Prints this usage information'
+export const HELP_OPTION_DESCRIPTION = 'Prints this usage information'
 
 export const HELP_FLAG_LONG = 'help'
 
@@ -14,64 +13,112 @@ export const HELP_FLAG_SHORT = 'h'
 export const HELP_PARSE_ARGS_OPTION: ParseArgsOptionsConfig = {
   [HELP_FLAG_LONG]: {
     type: 'boolean',
-    short: HELP_FLAG_SHORT,
-  },
+    short: HELP_FLAG_SHORT
+  }
 }
 
-export const composeCLIHelp = (run: Run) => {
-  const { cli, cliScriptPath, runAlias, runtime } = run
-  const commandNameLengthMaximum = Math.max(...Object.keys(cli.commands).map((commandName) => commandName.length))
-  const commandDescriptionsColumn = INDENT_SPACE_COUNT + commandNameLengthMaximum + INDENT_SPACE_COUNT * 2
-  const lines: string[] = []
-  const shellOptions = platform === 'win32' ? `${bold('cmd')} or ${bold('ps')}` : `${bold('bash')} or ${bold('zsh')}`
-  let tsCommand: string
+export const INDENT_SPACE_COUNT = 2
 
-  if (runAlias) tsCommand = `${bold(runAlias)}`
-  else {
-    tsCommand = `${bold(runtime)} `
+export const composeCLIHelp = async ({ commandDefinitions, entrypoint, shellCommand }: CLIContext) => {
+  const runtime = getRuntime()
+  const { scriptPath } = entrypoint
 
-    if (runtime === Runtime.Deno) tsCommand += `${dim('[...permissions]')} ${cliScriptPath}`
-    else {
-      const { name, dir } = parse(cliScriptPath)
+  return [composeCLIHelpHeader(runtime, scriptPath, shellCommand), composeCLIHelpCommands(commandDefinitions), await composeCLIHelpFooter(runtime, scriptPath, shellCommand)].join(EOL.repeat(2)) + EOL
+}
 
-      tsCommand += `${dir}${name === 'index' ? '' : name}`
-    }
-  }
-
-  // Header
-  lines.push(`${bold('Usage:')} ${tsCommand} ${bold('<command>')} [...args] ${dim(italic(`[ +[.] <command> [...args] ... ]`))}`, '')
-
-  // Categories/commands
-  for (const [categoryName, commandNames] of cli.categories) {
-    lines.push(`${bold(`${categoryName}:`)}`, '')
-
-    for (const commandName of commandNames) {
-      const { description } = cli.commands[commandName]!
-
-      lines.push(`  ${bold(commandName)}${wrapDescription(description || DEFAULT_DESCRIPTION, commandDescriptionsColumn, INDENT_SPACE_COUNT + commandName.length)}`)
-    }
-
-    lines.push('')
-  }
-
-  // Footer
-  lines.push(
-    `Shell setup:   ${bold('eval')} "$(${tsCommand} -s)" (add ${shellOptions} if not detected)`,
-    `Command help:  ${tsCommand} ${bold('<command>')} --help/-h`,
-    `Learn more:    ${bold('https://tscli.nerdintheloop.com')}${EOL}`,
+const composeCLIHelpCommands = (definitions: Map<string, CommandDefinition>) => {
+  const categories = new Set(
+    definitions
+      .values()
+      .map(({ category }) => category)
+      .filter((category) => !!category)
   )
+  const descriptionsColumn = (categories.size > 0 ? INDENT_SPACE_COUNT : 0) + Math.max(...definitions.keys().map((name) => name.length)) + INDENT_SPACE_COUNT * 2
+  const sections: string[] = []
+
+  if (categories.size > 0) {
+    for (const category of categories) {
+      const lines = [`${bold(`${category}:`)}`, '']
+
+      for (const [name, { description }] of definitions.entries().filter(([, command]) => command.category === category)) {
+        lines.push(`  ${bold(name)}${wrapDescription(description || DEFAULT_DESCRIPTION, descriptionsColumn, INDENT_SPACE_COUNT + name.length)}`)
+      }
+
+      sections.push(lines.join(EOL))
+    }
+
+    const uncategorizedCommandDefinitions = [...definitions.entries().filter(([, { category }]) => !category)]
+
+    if (uncategorizedCommandDefinitions.length > 0) {
+      const lines = [`${bold('Other:')}`, '']
+
+      for (const [name, { description }] of uncategorizedCommandDefinitions) {
+        lines.push(`  ${bold(name)}${wrapDescription(description || DEFAULT_DESCRIPTION, descriptionsColumn, INDENT_SPACE_COUNT + name.length)}`)
+      }
+
+      sections.push(lines.join(EOL))
+    }
+  } else {
+    const lines = []
+
+    for (const [name, { description }] of definitions) {
+      lines.push(`  ${bold(name)}${wrapDescription(description || DEFAULT_DESCRIPTION, descriptionsColumn, INDENT_SPACE_COUNT + name.length)}`)
+    }
+
+    sections.push(lines.join(EOL))
+  }
+
+  return sections.join(EOL.repeat(2))
+}
+
+const composeCLIHelpHeader = (runtime: Runtime, scriptPath: string, shellCommand?: string) => {
+  let runtimeCommand: string
+
+  if (shellCommand) runtimeCommand = `${bold(shellCommand)}`
+  else {
+    runtimeCommand = `${bold(runtime)} `
+
+    if (runtime === Runtime.Deno) runtimeCommand += `${dim('[...permissions]')} `
+
+    if (runtime === Runtime.Node) runtimeCommand += scriptPath
+    else {
+      const { name, dir } = parse(scriptPath)
+
+      runtimeCommand += `${dir}${name === 'index' ? '' : name}`
+    }
+  }
+
+  return `${bold('Usage:')} ${runtimeCommand} ${bold('<command>')} [...args] ${dim(italic(`[ +[.] <command> [...args] ... ]`))}`
+}
+
+const composeCLIHelpFooter = async (runtime: Runtime, scriptPath: string, shellCommand?: string) => {
+  const lines: string[] = []
+  const shell = platform === 'win32' ? await determineWindowsShell(getRuntime()) : Shell.Posix
+  let runtimeCommand: string
+
+  if (shellCommand) runtimeCommand = `${bold(shellCommand)}`
+  else {
+    runtimeCommand = `${bold(runtime)} `
+
+    if (runtime === Runtime.Node) runtimeCommand += scriptPath
+    else {
+      const { name, dir } = parse(scriptPath)
+
+      runtimeCommand += `${dir}${name === 'index' ? '' : name}`
+    }
+  }
+
+  if (shell !== Shell.CommandPrompt) lines.push(`Shell setup:   ${shell === Shell.PowerShell ? `${runtimeCommand} | Invoke-Expression` : `${bold('eval')} "$(${runtimeCommand} ${bold('--shell')})"`}`)
+
+  lines.push(`Command help:  ${runtimeCommand} ${bold('<command> --help')}`, `Learn more:    ${bold(url('https://tscli.nerdintheloop.com'))}`)
 
   return lines.join(EOL)
 }
 
-export const composeCommandHelp = (name: string, run: Run) => {
-  const { cli, cliScriptPath, runAlias, runtime } = run
-  const command = cli.commands[name]!
-  const { description, positionals, rest } = command
-  const options = command.options ?? new Map()
-
-  options.set(HELP_FLAG_LONG, { description: HELP_OPTION_DESCRIPTION, short: HELP_FLAG_SHORT })
-
+export const composeCommandHelp = (context: CommandFunctionContext) => {
+  const { command, definition, path } = context
+  const { entrypoint, shellCommand } = path.at(-1) as CLIContext
+  const { description, options, positionals, rest, shellAliases } = definition
   const argumentValues = [...options].map(([long, { short }]) => (short ? `-${short}  --${long}` : `--${long}`))
 
   if (positionals) argumentValues.push(...positionals.keys())
@@ -82,12 +129,14 @@ export const composeCommandHelp = (name: string, run: Run) => {
   let tsCommand: string
 
   // Header
-  if (runAlias) {
-    tsCommand = bold(runAlias)
+  if (shellCommand) {
+    tsCommand = bold(shellCommand)
 
-    if (runAlias !== name) tsCommand += ` ${bold(name)}`
+    if (!(shellAliases && shellAliases.includes(shellCommand))) tsCommand += ` ${bold(command.name)}`
   } else {
-    tsCommand = cliScriptPath
+    const runtime = getRuntime()
+
+    tsCommand = entrypoint.scriptPath
 
     if (runtime === Runtime.Deno) tsCommand = `${dim('[...permissions]')} ${tsCommand}`
 
