@@ -1,4 +1,4 @@
-import { runCommandSequence } from './commands.ts'
+import { CommandExitedError, runCommandSequence } from './commands.ts'
 import { composeRunErrorMessage, isAbortError } from './errors.ts'
 import { bold, capitalize, ExitCode, format, isObject, RunError, runner, SIGINT, toBuffer, toString } from './shared.ts'
 import type { CLIContext, CommandContext, CommandFunctionContext, CommandOutputStreams, ScriptCaptureArguments, ScriptContext, ScriptResult } from './types.ts'
@@ -56,7 +56,19 @@ export class InvalidCaptureValueError extends ScriptError {
 
   public constructor(key: string) {
     super(format(InvalidCaptureValueError.MESSAGE_TEMPLATE, key))
+
     this.key = key
+
+    switch (key) {
+      case 'errors':
+      case 'input':
+        this.message += `. A boolean value is expected.`
+        break
+
+      case 'output':
+        this.message += `. Either 'buffers', 'json', 'text' or a boolean value is expected.`
+        break
+    }
   }
 }
 
@@ -118,37 +130,52 @@ export const runScript = async (context: ScriptContext, capture: boolean, captur
   if (uncapturedError && result.exitCode === ExitCode.SignalOffset + SIGINT && isAbortError(uncapturedError)) uncapturedError = undefined
 
   if (!uncapturedError && failedCommandContexts && failedCommandContexts.length > 0) {
-    let errors = failedCommandContexts.filter(({ error }) => !!error).map(({ error }) => error)
-
     if (!result.exitCode) result.exitCode = failedCommandContexts[0]?.exitCode ?? ExitCode.Failure
 
-    if (errors.length > 0) uncapturedError = errors.find((error) => error instanceof RunError)
+    uncapturedError = failedCommandContexts.find(({ error }) => error instanceof RunError)?.error
 
     if (!uncapturedError) {
-      if (errors.length > 0) {
-        if (context.captureErrors === true) {
-          result.errors ??= []
-          result.errors.push()
-        } else {
-          const [firstError, ...otherErrors] = errors
+      if (context.captureErrors) {
+        const errors = failedCommandContexts.filter(({ error }) => !!error).map(({ error }) => error)
 
-          if (context.captureErrors === 'first' && !result.error) {
-            result.error = firstError
+        if (errors.length > 0) {
+          if (context.captureErrors === true) {
+            result.errors ??= []
+            result.errors.push(...errors)
+          } else {
+            const [firstError, ...otherErrors] = errors
 
-            if (otherErrors.length > 0) uncapturedError = otherErrors[0]
-          } else uncapturedError = firstError
+            if (result.error) uncapturedError = firstError
+            else {
+              result.error = firstError
 
-          if (uncapturedError) {
-            const commandContext = failedCommandContexts.find((context) => context.error === uncapturedError)
-            const runError = new RunError()
+              if (otherErrors.length > 0) uncapturedError = otherErrors[0]
+            }
 
-            runError.cause = uncapturedError
-            if (commandContext) runError.context = commandContext
-            if (uncapturedError instanceof Error) runError.message = uncapturedError.message
+            if (uncapturedError) {
+              const runError = new RunError()
 
-            uncapturedError = runError
+              runError.cause = uncapturedError
+              runError.context = failedCommandContexts.find((context) => context.error === uncapturedError)!
+              if (uncapturedError instanceof Error) runError.message = uncapturedError.message
+
+              uncapturedError = runError
+            }
           }
         }
+      } else {
+        const firstFailedContext = failedCommandContexts[0]!
+        let runError
+
+        if (firstFailedContext.error) {
+          runError = new RunError()
+          runError.cause = firstFailedContext.error
+          if (firstFailedContext.error instanceof Error) runError.message = firstFailedContext.error.message
+        } else runError = new CommandExitedError(firstFailedContext.command.name, firstFailedContext, firstFailedContext.exitCode!)
+
+        runError.context = firstFailedContext
+
+        uncapturedError = runError
       }
     }
   }

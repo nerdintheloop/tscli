@@ -10,6 +10,7 @@ export const createCLIContext = (callSite: CallSiteObject, source: string) => {
     commandDefinitions: new Map(),
     commandSequence: [],
     entrypoint: callSiteToScriptLocation(callSite),
+    env: {},
     executablePaths: {},
     path: [],
     preserveEnv: false,

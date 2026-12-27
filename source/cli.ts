@@ -39,7 +39,7 @@ export const runCLI = async (context: CLIContext, configuration: CLIConfiguratio
 
       if (shellAliases !== undefined) context.shellAliases = shellAliases
 
-      if (configuration !== undefined) configureCLI(configuration, context)
+      await configureCLI(configuration, context)
 
       const [, , ...commandValues] = argv as [string, string, ...string[]]
       const flagValues = []

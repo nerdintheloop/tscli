@@ -1,4 +1,4 @@
-import { bold, capitalize, ExitCode, format, getRuntime, isObject, RunError, Runtime } from './shared.ts'
+import { bold, capitalize, env, ExitCode, format, getRuntime, hasDenoPermissions, isObject, RunError, Runtime } from './shared.ts'
 import type { CLIConfiguration, CLIContext, CommandFunction } from './types.ts'
 export type * from './types.ts'
 
@@ -72,75 +72,105 @@ export class InvalidConfigurationValueError extends CLIConfigurationError {
 
   public constructor(key: string) {
     super(format(InvalidConfigurationValueError.MESSAGE_TEMPLATE, key))
+
     this.key = key
+
+    switch (key) {
+      case 'env':
+        this.message += `. An object containing environment variable strings is expected.`
+        break
+
+      case 'functions':
+        this.message += `. An object containing functions is expected.`
+        break
+
+      case 'preserveEnv':
+      case 'processExit':
+        this.message += `. A boolean value is expected.`
+        break
+
+      case 'runtime':
+        this.message += `. Specify ${bold('bun')}, ${bold('deno')} or ${bold('node')}.`
+        break
+
+      case 'runtimeFlags':
+        this.message += `. A string of ${bold(getRuntime())} runtime flags is expected.`
+        break
+    }
   }
 }
 
-export const configureCLI = (configuration: unknown, context: CLIContext) => {
-  if (isObject(configuration)) {
-    const invalidKey = Object.keys(configuration as {}).find((key) => !CONFIGURATION_KEYS.includes(key))
+export const configureCLI = async (configuration: unknown, context: CLIContext) => {
+  const currentRuntime = getRuntime()
 
-    if (invalidKey) throw new InvalidConfigurationKeyError(invalidKey)
+  if (configuration !== undefined) {
+    if (isObject(configuration)) {
+      const invalidKey = Object.keys(configuration as {}).find((key) => !CONFIGURATION_KEYS.includes(key))
 
-    const { env, functions, preserveEnv, processExit, runtime, runtimeFlags } = configuration as CLIConfiguration
+      if (invalidKey) throw new InvalidConfigurationKeyError(invalidKey)
 
-    if (env !== undefined) {
-      if (isObject(env) && Object.values(env).every((value) => typeof value === 'string')) context.env = env
-      else throw new InvalidConfigurationValueError('env')
-    }
+      const { env, functions, preserveEnv, processExit, runtime, runtimeFlags } = configuration as CLIConfiguration
 
-    if (functions !== undefined) {
-      if (isObject(functions)) {
-        const { commandDefinitions } = context
-        const categoryNames = [...new Set([...commandDefinitions.values()].map(({ category }) => category).filter((category) => !!category))]
-        let defaultFunction: CommandFunction | undefined
+      if (env !== undefined) {
+        if (isObject(env) && Object.values(env).every((value) => typeof value === 'string')) context.env = env
+        else throw new InvalidConfigurationValueError('env')
+      }
 
-        for (let [name, value] of Object.entries(functions)) {
-          name = name.trim()
+      if (functions !== undefined) {
+        if (isObject(functions)) {
+          const { commandDefinitions } = context
+          const categoryNames = [...new Set([...commandDefinitions.values()].map(({ category }) => category).filter((category) => !!category))]
+          let defaultFunction: CommandFunction | undefined
 
-          if (name === '') throw new EmptyConfigurationFunctionNameError()
-          else if (name === '*') defaultFunction = value
-          else if (typeof value === 'function') {
-            const commandDefinition = commandDefinitions.get(name)
+          for (let [name, value] of Object.entries(functions)) {
+            name = name.trim()
 
-            if (commandDefinition) commandDefinition.function = value
-            else if (categoryNames.includes(name)) {
-              commandDefinitions.forEach((commandDefinition) => {
-                if (commandDefinition.category === name && !commandDefinition.function) commandDefinition.function = value
-              })
-            } else throw new InvalidConfigurationFunctionNameError(name)
-          } else throw new InvalidConfigurationFunctionError(name)
-        }
+            if (name === '') throw new EmptyConfigurationFunctionNameError()
+            else if (name === '*') defaultFunction = value
+            else if (typeof value === 'function') {
+              const commandDefinition = commandDefinitions.get(name)
 
-        if (defaultFunction) {
-          commandDefinitions.forEach((commandDefinition) => {
-            if (!commandDefinition.function) commandDefinition.function = defaultFunction
-          })
-        }
-      } else throw new InvalidConfigurationValueError('functions')
-    }
+              if (commandDefinition) commandDefinition.function = value
+              else if (categoryNames.includes(name)) {
+                commandDefinitions.forEach((commandDefinition) => {
+                  if (commandDefinition.category === name && !commandDefinition.function) commandDefinition.function = value
+                })
+              } else throw new InvalidConfigurationFunctionNameError(name)
+            } else throw new InvalidConfigurationFunctionError(name)
+          }
 
-    if (preserveEnv !== undefined) {
-      if (typeof preserveEnv === 'boolean') context.preserveEnv = preserveEnv
-      else throw new InvalidConfigurationValueError('preserveEnv')
-    }
+          if (defaultFunction) {
+            commandDefinitions.forEach((commandDefinition) => {
+              if (!commandDefinition.function) commandDefinition.function = defaultFunction
+            })
+          }
+        } else throw new InvalidConfigurationValueError('functions')
+      }
 
-    if (processExit !== undefined) {
-      if (typeof processExit === 'boolean') context.processExit = processExit
-      else throw new InvalidConfigurationValueError('processExit')
-    }
+      if (preserveEnv !== undefined) {
+        if (typeof preserveEnv === 'boolean') context.preserveEnv = preserveEnv
+        else throw new InvalidConfigurationValueError('preserveEnv')
+      }
 
-    if (runtime !== undefined) {
-      if (typeof runtime === 'string' && Object.values(Runtime).includes(runtime as Runtime)) {
-        const currentRuntime = getRuntime()
+      if (processExit !== undefined) {
+        if (typeof processExit === 'boolean') context.processExit = processExit
+        else throw new InvalidConfigurationValueError('processExit')
+      }
 
-        if (currentRuntime !== runtime) throw new IncorrectRuntimeError(capitalize(runtime), capitalize(currentRuntime))
-      } else throw new InvalidConfigurationValueError('runtime')
-    }
+      if (runtime !== undefined) {
+        if (typeof runtime === 'string' && Object.values(Runtime).includes(runtime as Runtime)) {
+          if (currentRuntime !== runtime) throw new IncorrectRuntimeError(capitalize(runtime), capitalize(currentRuntime))
+        } else throw new InvalidConfigurationValueError('runtime')
+      }
 
-    if (runtimeFlags !== undefined) {
-      if (typeof runtimeFlags === 'string') context.runtimeFlags = runtimeFlags
-      else throw new InvalidConfigurationValueError('runtimeFlags')
-    }
-  } else throw new InvalidConfigurationObjectError()
+      if (runtimeFlags !== undefined) {
+        if (typeof runtimeFlags === 'string') context.runtimeFlags = runtimeFlags
+        else throw new InvalidConfigurationValueError('runtimeFlags')
+      }
+    } else throw new InvalidConfigurationObjectError()
+  }
+
+  if (!context.env['PATH'] && (currentRuntime !== Runtime.Deno || (await hasDenoPermissions({ env: ['PATH'] })))) context.env['PATH'] = env['PATH']!
+
+  if (context.preserveEnv) context.env = { ...(env as Record<string, string>), ...context.env }
 }

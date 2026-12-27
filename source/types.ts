@@ -24,8 +24,7 @@ export type CLIContext = {
   commandSequence: (CommandContext | CommandContext[])[]
   entrypoint: ScriptLocation
   executablePaths: Record<string, string>
-  env?: Record<string, string>
-  envOverrides?: Record<string, string>
+  env: Record<string, string>
   path: Context[]
   preserveEnv: boolean
   processExit: boolean

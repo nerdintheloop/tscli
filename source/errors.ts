@@ -1,33 +1,9 @@
-import {
-  CLIConfigurationError,
-  EmptyConfigurationFunctionNameError,
-  IncorrectRuntimeError,
-  InvalidConfigurationFunctionError,
-  InvalidConfigurationFunctionNameError,
-  InvalidConfigurationKeyError,
-  InvalidConfigurationValueError
-} from './cli-configuration.ts'
+// prettier-ignore
+import { CLIConfigurationError, EmptyConfigurationFunctionNameError, IncorrectRuntimeError, InvalidConfigurationFunctionError, InvalidConfigurationFunctionNameError, InvalidConfigurationKeyError, InvalidConfigurationValueError } from './cli-configuration.ts'
 import { CommandError, InvalidCommandNameError } from './commands.ts'
 import { InvalidCaptureKeyError, InvalidCaptureObjectError, InvalidCaptureValueError, ScriptError } from './scripts.ts'
-import {
-  blue,
-  bold,
-  ContextType,
-  cyan,
-  dim,
-  DOCUMENTATION_URL,
-  EOL,
-  getRuntime,
-  indexOfLineAndColumnIndices,
-  italic,
-  lineAndColumnIndicesOf,
-  parse,
-  readTextFile,
-  red,
-  relative,
-  RunError,
-  yellow
-} from './shared.ts'
+// prettier-ignore
+import { blue, bold, ContextType, cyan, dim, DOCUMENTATION_URL, EOL, indexOfLineAndColumnIndices, italic, lineAndColumnIndicesOf, parse, readTextFile, red, relative, RunError, yellow } from './shared.ts'
 import type { CommandFunctionContext, CommandSequenceContext, ScriptContext, ScriptLocation } from './types.ts'
 
 type ErrorWithCode = Error & { code: string }
@@ -37,8 +13,16 @@ const ABORT_ERROR_CODE = 'ABORT_ERR'
 const composeErrorLocationPath = (location: ScriptLocation, index = 0) => {
   const { columnIndex, functionName, lineIndex, scriptPath } = location
   const functionNameColor = index === 0 ? bold : dim
+  let isScript = scriptPath !== '[native code]' && !scriptPath.startsWith('node:')
+  let path = `${dim('at')} ${functionNameColor(italic(functionName))} ${dim('(')}`
 
-  return `${dim('at')} ${functionNameColor(italic(functionName))} ${dim('(')}${cyan(scriptPath)}${dim(':')}${yellow(String(lineIndex + 1))}${dim(':')}${yellow(String(columnIndex + 1))}${dim(')')}`
+  path = `${path}${cyan(scriptPath)}`
+
+  if (isScript) path = `${path}${dim(':')}${yellow(String(lineIndex + 1))}${dim(':')}${yellow(String(columnIndex + 1))}`
+
+  path = `${path}${dim(')')}`
+
+  return path
 }
 
 export const composeExternalErrorMessage = (error: Error) => {
@@ -64,46 +48,6 @@ export const composeRunErrorMessage = async (error: RunError) => {
   const locations: ScriptLocation[] = []
   const sections: string[] = []
   let header = `${bold(red('Error:'))} ${message}`
-
-  if (error instanceof InvalidConfigurationValueError || error instanceof InvalidCaptureValueError) {
-    const { key } = error
-
-    if (error instanceof InvalidConfigurationValueError) {
-      switch (key) {
-        case 'env':
-          header += `. An object containing environment variable strings is expected.`
-          break
-
-        case 'functions':
-          header += `. An object containing functions is expected.`
-          break
-
-        case 'preserveEnv':
-        case 'processExit':
-          header += `. A boolean value is expected.`
-          break
-
-        case 'runtime':
-          header += `. Specify ${bold('bun')}, ${bold('deno')} or ${bold('node')}.`
-          break
-
-        case 'runtimeFlags':
-          header += `. A string of ${bold(getRuntime())} runtime flags is expected.`
-          break
-      }
-    } else {
-      switch (key) {
-        case 'errors':
-        case 'input':
-          header += `. A boolean value is expected.`
-          break
-
-        case 'output':
-          header += `. Either 'buffers', 'json', 'text' or a boolean value is expected.`
-          break
-      }
-    }
-  }
 
   for (const scriptContext of scriptContexts) {
     const { entrypoint } = scriptContext
@@ -200,7 +144,11 @@ export const composeRunErrorMessage = async (error: RunError) => {
   }
 
   if (cause instanceof Error && cause.stack && Array.isArray(cause.stack) && cause.stack.length > 0) {
-    locations.unshift({ ...cause.stack[0], scriptSource: await readTextFile(cause.stack[0].scriptPath) })
+    const callSite = cause.stack[0]
+    const { scriptPath } = callSite
+
+    if (scriptPath === '[native code]' || scriptPath.startsWith('ext:') || scriptPath.startsWith('node:')) locations.unshift(callSite)
+    else locations.unshift({ ...callSite, scriptSource: await readTextFile(callSite.scriptPath) })
   }
 
   sections.push(`${header}${EOL}${locations.map((location, index) => `      ${composeErrorLocationPath(location, index)}`).join(EOL)}`)

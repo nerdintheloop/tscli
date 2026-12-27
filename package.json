@@ -1,6 +1,6 @@
 {
   "name": "@nerdintheloop/tscli",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "description": "Quick and easy TypeScript CLI generator",
   "author": "Actual Person <human@nerdintheloop.com> (https://nerdintheloop.com)",
   "license": "MIT",
@@ -25,9 +25,9 @@
   ],
   "type": "module",
   "engines": {
-    "bun": ">=1.4.5",
-    "deno": ">=2.9.8",
-    "node": ">=24.22.3"
+    "bun": ">=1.5.0",
+    "deno": ">=2.9.10",
+    "node": ">=26.6.12"
   },
   "devDependencies": {
     "@types/bun": "^1.5.0",

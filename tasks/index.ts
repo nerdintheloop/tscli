@@ -7,10 +7,12 @@ import { publish } from './publish.ts'
 import { green, Icon, red, yellow } from './shared.ts'
 import { cd, cp, log, mkdir, rmdir } from './utilities.ts'
 
-chdir(resolve(import.meta.dir, '..'))
+chdir(resolve(import.meta.dirname, '..'))
 
 await tscli`
 @ tscli
+
+command1
 
 Main:
 

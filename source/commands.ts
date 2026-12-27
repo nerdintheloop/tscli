@@ -1,10 +1,10 @@
 import { runChildProcess } from './child-processes.ts'
 import { createCommandContext } from './contexts.ts'
 import { composeCommandHelp } from './help.ts'
-import { getExecutablePath } from './paths.ts'
-import { bold, ContextType, env, EOL, ExitCode, format, getRuntime, hasDenoPermissions, parseArgs, red, RunError, runner, Runtime } from './shared.ts'
+import { getProjectExecutablePath } from './paths.ts'
+import { bold, ContextType, env, EOL, ExitCode, format, getRuntime, hasDenoPermissions, parseArgs, RunError, runner, Runtime, spawnAsync } from './shared.ts'
 // prettier-ignore
-import type { CLIContext, CommandContext, CommandDefinition, CommandFunctionArguments, CommandFunctionContext, CommandSequenceContext, OptionArgumentDefinition, ParsedCommand, ScriptContext } from './types.ts'
+import type { ChildProcessContext, CLIContext, CommandContext, CommandDefinition, CommandFunctionArguments, CommandFunctionContext, CommandSequenceContext, OptionArgumentDefinition, ParsedCommand, ScriptContext } from './types.ts'
 
 export type CommandSequenceResult = {
   exitCode: number
@@ -16,18 +16,18 @@ export class CommandError extends RunError {
   public override documentationSubject = 'commands'
   public command: string
 
-  public constructor(message: string, command: string) {
+  public constructor(message: string, command: string, context?: CommandContext) {
     super(message)
     this.command = command
+    if (context) this.context = context
   }
 }
 
 export class CommandExitedError extends CommandError {
-  private static readonly MESSAGE_TEMPLATE = `The ${red('%s')} command exited with exit code %s`
+  private static readonly MESSAGE_TEMPLATE = `The ${bold('%s')} command exited with exit code %s`
 
   public constructor(command: string, context: CommandContext, exitCode: number) {
-    super(format(CommandExitedError.MESSAGE_TEMPLATE, command, String(exitCode)), command)
-    this.context = context
+    super(format(CommandExitedError.MESSAGE_TEMPLATE, command, String(exitCode)), command, context)
     this.exitCode = exitCode
   }
 }
@@ -36,8 +36,7 @@ export class InvalidCommandNameError extends CommandError {
   private static readonly MESSAGE_TEMPLATE = `No command or executable named ${bold('%s')} could be resolved`
 
   public constructor(command: string, context: CommandContext) {
-    super(format(InvalidCommandNameError.MESSAGE_TEMPLATE, command), command)
-    this.context = context
+    super(format(InvalidCommandNameError.MESSAGE_TEMPLATE, command), command, context)
   }
 }
 
@@ -45,8 +44,15 @@ export class NoCommandFunctionProvidedError extends CommandError {
   private static readonly MESSAGE_TEMPLATE = `No function provided for the ${bold('%s')} command`
 
   public constructor(command: string, context: CommandFunctionContext) {
-    super(format(NoCommandFunctionProvidedError.MESSAGE_TEMPLATE, command), command)
-    this.context = context
+    super(format(NoCommandFunctionProvidedError.MESSAGE_TEMPLATE, command), command, context)
+  }
+}
+
+export class NoDenoRunPermissionsError extends CommandError {
+  private static readonly MESSAGE_TEMPLATE = `Deno permissions required to run ${bold('%s')}`
+
+  public constructor(command: string, context: ChildProcessContext) {
+    super(format(NoDenoRunPermissionsError.MESSAGE_TEMPLATE, command), command, context)
   }
 }
 
@@ -197,7 +203,7 @@ export const runCommand = async (context: CommandContext): Promise<CommandContex
           context,
           parentContext.type === ContextType.Script ? (parentContext as ScriptContext).captureInput : false,
           parentContext.type === ContextType.Script ? !!(parentContext as ScriptContext).captureOutput : false,
-          cliContext.env!,
+          cliContext.env,
           cliContext.abortController.signal
         )
 
@@ -238,15 +244,17 @@ export const runCommandSequence = async (context: CommandSequenceContext): Promi
   const { path, source, type } = context
   const ancestorCommandFunctionContexts = (type === ContextType.Script ? path.filter(({ type }) => type === ContextType.CommandFunction) : []) as CommandFunctionContext[]
   const ancestorCommandNames = ancestorCommandFunctionContexts.map(({ command }) => command.name)
-  const cliContext = path.at(-1) as CLIContext
-  const { commandSequence } = context
-  const { signal } = cliContext.abortController
   const captureErrors = type === ContextType.Script ? context.captureErrors : false
-  const parseCommands = parseCommandSequence(source)
+  const cliContext = path.at(-1) as CLIContext
+  const parsedCommands = parseCommandSequence(source)
+  const runtime = getRuntime()
+  const { commandSequence } = context
+  const { executablePaths } = cliContext
+  const { signal } = cliContext.abortController
   const failed: CommandContext[] = []
   let exitCode = 0
 
-  for (const item of parseCommands) {
+  for (const item of parsedCommands) {
     if (Array.isArray(item)) commandSequence.push(...(await Promise.all(item.map((command) => createCommandContext(command, context, cliContext, ancestorCommandNames)))))
     else commandSequence.push(await createCommandContext(item, context, cliContext, ancestorCommandNames))
   }
@@ -257,26 +265,61 @@ export const runCommandSequence = async (context: CommandSequenceContext): Promi
     const { name } = commandContext.command
 
     if (commandContext.type === ContextType.ChildProcess) {
-      const executablePath = await getExecutablePath(name, cliContext.executablePaths)
+      if (!commandContext.executablePath) {
+        if (executablePaths[name]) commandContext.executablePath = executablePaths[name]
+        else {
+          const projectExecutablePath = await getProjectExecutablePath(name, cliContext.entrypoint.scriptPath)
 
-      if (!executablePath) throw new InvalidCommandNameError(name, commandContext)
+          if (projectExecutablePath) {
+            if (runtime === Runtime.Deno && !(await hasDenoPermissions({ run: [projectExecutablePath] }))) throw new NoDenoRunPermissionsError(projectExecutablePath, commandContext)
+            else executablePaths[name] = commandContext.executablePath = projectExecutablePath
+          } else {
+            let systemExecutablePath: string | undefined
 
-      commandContext.executablePath = executablePath
+            switch (runtime) {
+              case Runtime.Bun:
+                systemExecutablePath = Bun.which(name) ?? undefined
+                break
+
+              case Runtime.Deno:
+                if (await hasDenoPermissions({ run: ['which'] })) {
+                  try {
+                    const path = Buffer.from((await new Deno.Command('which', { args: [name], stderr: 'null', stdin: 'null', stdout: 'piped' }).output()).stdout)
+                      .toString()
+                      .trim()
+
+                    if (path) {
+                      if (!(await hasDenoPermissions({ run: [path] }))) throw new NoDenoRunPermissionsError(name, commandContext)
+
+                      systemExecutablePath = path
+                    }
+                  } catch (_) {
+                    systemExecutablePath = name
+                  }
+                } else {
+                  systemExecutablePath = name
+                }
+                break
+
+              case Runtime.Node:
+                try {
+                  const path = (await spawnAsync('which', [name], { env: { PATH: env['PATH'] }, stdio: ['ignore', 'pipe', 'ignore'] })).stdout.toString().trim()
+
+                  if (path) systemExecutablePath = path
+                } catch (_) {}
+                break
+            }
+
+            if (systemExecutablePath) executablePaths[name] = commandContext.executablePath = systemExecutablePath
+            else throw new InvalidCommandNameError(name, commandContext)
+          }
+        }
+      }
     } else {
       const commandDefinition = cliContext.commandDefinitions.get(name)!
 
       if (!commandDefinition.function) throw new NoCommandFunctionProvidedError(name, commandContext)
     }
-  }
-
-  if (allCommands.findIndex(({ type }) => type === ContextType.ChildProcess) > -1 && !cliContext.env) {
-    const { envOverrides, preserveEnv } = cliContext
-
-    cliContext.env = { ...(envOverrides ?? {}) }
-
-    if (!cliContext.env['PATH'] && (getRuntime() !== Runtime.Deno || (await hasDenoPermissions({ env: ['PATH'] })))) cliContext.env['PATH'] = env['PATH']!
-
-    if (preserveEnv) cliContext.env = { ...(env as Record<string, string>), ...cliContext.env }
   }
 
   for (const item of commandSequence) {

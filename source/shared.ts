@@ -9,7 +9,7 @@ import { format, type CallSiteObject } from 'node:util'
 import type { Context, ScriptLocation } from './types.ts'
 export { Buffer } from 'node:buffer'
 export { stat } from 'node:fs/promises'
-export { join, relative, resolve, sep } from 'node:path'
+export { relative, resolve, sep } from 'node:path'
 export { env, exit, platform, ppid } from 'node:process'
 export { pathToFileURL } from 'node:url'
 export { getCallSites, parseArgs, type ParseArgsConfig, type ParseArgsOptionsConfig } from 'node:util'
@@ -99,20 +99,34 @@ export const cyan = (string: string) => `${ansi(ANSICode.Cyan)}${string}${ansi(A
 
 export const dim = (string: string) => `${ansi(ANSICode.Dim)}${string}${ansi(ANSICode.RemoveBoldOrDim)}`
 
-export const getRuntime = () => parse(argv[0]!).name as Runtime
+export const getRuntime = () => {
+  _runtime ??= parse(argv[0]!).name as Runtime
+  return _runtime
+}
 
 export const green = (string: string) => `${ansi(ANSICode.Green)}${string}${ansi(ANSICode.RemoveColor)}`
 
 export const hasDenoPermissions = async (values: Record<string, string[]>) =>
   (
     await Promise.all(
-      Object.entries(values).map(async ([name, values]) =>
-        Promise.all(values.map(async (value) => Deno.permissions.query({ name, [name === 'env' ? 'variable' : name === 'read' ? 'path' : 'command']: value } as Deno.PermissionDescriptor)))
-      )
+      Object.entries(values).map(async ([name, values]) => {
+        const descriptor = { name } as Deno.PermissionDescriptor
+
+        if ((await Deno.permissions.query(descriptor)).state === 'granted') return true
+
+        return (
+          await Promise.all(
+            values.map(async (value) => {
+              const key = name === 'env' ? 'variable' : name === 'read' ? 'path' : 'command'
+              const descriptor = { name, [key]: value } as Deno.PermissionDescriptor
+
+              return (await Deno.permissions.query(descriptor)).state === 'granted'
+            })
+          )
+        ).every((granted) => granted)
+      })
     )
-  )
-    .flat()
-    .every(({ state }) => state === 'granted')
+  ).every((granted) => !!granted)
 
 export const indexOfLineAndColumnIndices = (source: string, lineIndex: number, columnIndex: number): number => {
   const lines = source.split(EOL)
@@ -186,3 +200,5 @@ export const toString = (value: unknown) => (typeof value === 'string' ? (value.
 export const url = (url: string) => `\x1b]8;;${url}\x1b\\${url}\x1b]8;;\x1b\\`
 
 export const yellow = (string: string) => `${ansi(ANSICode.Yellow)}${string}${ansi(ANSICode.RemoveColor)}`
+
+let _runtime: Runtime | undefined
