@@ -47,21 +47,31 @@ export const composeShellCommands = async ({ commandDefinitions, entrypoint, run
   const runtime = getRuntime()
   const scriptCommand: string = `${runtime}${runtimeFlags ? ` ${runtimeFlags}` : ''} ${entrypoint.scriptPath} _${cliCommand}`
   const shell = platform === 'win32' ? await determineWindowsShell(runtime) : await determinePosixShell(runtime)
+  let aliases = ''
 
   switch (shell) {
     case Shell.Bash:
-      return composeBashCommands(cliCommand, cliAliases, commandAliases, scriptCommand, completionValues)
+      aliases = composeBashCommands(cliCommand, cliAliases, commandAliases, scriptCommand, completionValues)
+      break
+
     case Shell.Fish:
-      return composeFishCommands(cliCommand, cliAliases, commandAliases, scriptCommand, completionValues)
+      aliases = composeFishCommands(cliCommand, cliAliases, commandAliases, scriptCommand, completionValues)
+      break
+
     case Shell.Posix:
-      return composePosixCommands(cliCommand, cliAliases, commandAliases, scriptCommand)
+      aliases = composePosixCommands(cliCommand, cliAliases, commandAliases, scriptCommand)
+      break
+
     case Shell.PowerShell:
-      return composePowerShellCommands(cliCommand, cliAliases, commandAliases, scriptCommand, completionValues)
+      aliases = composePowerShellCommands(cliCommand, cliAliases, commandAliases, scriptCommand, completionValues)
+      break
+
     case Shell.Zsh:
-      return composeZshCommands(cliCommand, cliAliases, commandAliases, scriptCommand, completionValues)
-    default:
-      return ''
+      aliases = composeZshCommands(cliCommand, cliAliases, commandAliases, scriptCommand, completionValues)
+      break
   }
+
+  return aliases + EOL
 }
 
 const composeZshCommands = (cliCommand: string, cliAliases: string[], commandAliases: Record<string, string[]>, scriptCommand: string, completionValues: string[]) =>

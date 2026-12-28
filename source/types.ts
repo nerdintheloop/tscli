@@ -98,8 +98,8 @@ export type OptionArgumentDefinition = {
 
 export type ParsedCommand = {
   args: string[]
-  columnIndex: number
-  lineIndex: number
+  columnIndex?: number
+  lineIndex?: number
   name: string
   source: string
 }

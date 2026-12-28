@@ -53,6 +53,8 @@ export const createCommandFunctionContext = (command: ParsedCommand, parentConte
     signal: cliContext.abortController.signal
   }
 
+  if (context.args.help === false) delete context.args.help
+
   context.path.unshift(context)
 
   return context

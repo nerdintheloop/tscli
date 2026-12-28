@@ -1,6 +1,6 @@
 {
   "name": "@nerdintheloop/tscli",
-  "version": "0.0.7",
+  "version": "0.0.8",
   "description": "Quick and easy TypeScript CLI generator",
   "author": "Actual Person <human@nerdintheloop.com> (https://nerdintheloop.com)",
   "license": "MIT",

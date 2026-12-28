@@ -33,7 +33,7 @@ export const cd = async ({ path }: CDCommandArguments, context: CommandFunctionC
   chdir(resolve(cwd(), path))
 }
 
-export const cp = async ({ paths }: FileSystemFunctionArguments) => {
+export const cp = async ({ paths }: FileSystemFunctionArguments, context) => {
   if (paths && paths.length > 1) {
     const currentDirectoryPath = cwd()
     const destinationPath = resolve(currentDirectoryPath, paths.pop()!)

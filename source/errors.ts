@@ -83,8 +83,8 @@ export const composeRunErrorMessage = async (error: RunError) => {
           if (commandName) {
             const { command } = scriptContext.commandSequence.flat().find((context) => context.command.name === commandName)!
 
-            location.columnIndex = command.columnIndex
-            location.lineIndex += command.lineIndex
+            location.columnIndex = command.columnIndex!
+            location.lineIndex += command.lineIndex!
           }
         }
       }

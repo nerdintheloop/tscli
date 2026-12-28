@@ -129,13 +129,16 @@ export const parseCommandFunctionArguments = (args: string[], definition: Comman
   return commandFunctionArguments
 }
 
-export const parseCommandSequence = (source: string) => {
+export const parseCommandSequence = (source: string, isScript = false) => {
   const flushCommand = () => {
     const commandSource = command.trim()
 
     if (commandSource && commandStart) {
       const [name, ...args] = parseCommand(commandSource)
-      const parsedCommand: ParsedCommand = { ...commandStart, args, name, source: commandSource }
+      let parsedCommand: ParsedCommand = { args, name, source: commandSource }
+
+      if (isScript) parsedCommand = { ...commandStart, ...parsedCommand }
+
       if (concurrent) concurrent.push(parsedCommand)
       else sequence.push(parsedCommand)
     }
@@ -246,7 +249,7 @@ export const runCommandSequence = async (context: CommandSequenceContext): Promi
   const ancestorCommandNames = ancestorCommandFunctionContexts.map(({ command }) => command.name)
   const captureErrors = type === ContextType.Script ? context.captureErrors : false
   const cliContext = path.at(-1) as CLIContext
-  const parsedCommands = parseCommandSequence(source)
+  const parsedCommands = parseCommandSequence(source, context.type === ContextType.Script)
   const runtime = getRuntime()
   const { commandSequence } = context
   const { executablePaths } = cliContext
