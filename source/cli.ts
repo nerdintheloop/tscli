@@ -1,6 +1,6 @@
 import { configureCLI } from './cli-configuration.ts'
 import { parseCLIDefinition } from './cli-definition.ts'
-import { CommandExitedError, runCommandSequence } from './commands.ts'
+import { runCommandSequence } from './commands.ts'
 import { composeRunErrorMessage, isAbortError } from './errors.ts'
 import { composeCLIHelp, HELP_PARSE_ARGS_OPTION } from './help.ts'
 import { argv, exit, ExitCode, parseArgs, RunError, runner, SIGINT, type ParseArgsOptionsConfig } from './shared.ts'
@@ -87,7 +87,7 @@ export const runCLI = async (context: CLIContext, configuration: CLIConfiguratio
             runError.cause = error
             runError.context = commandContext
             if (error instanceof Error) runError.message = error.message
-          } else runError = new CommandExitedError(commandContext.command.name, commandContext, exitCode)
+          }
         }
       }
     } catch (error) {
