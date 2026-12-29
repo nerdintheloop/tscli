@@ -75,7 +75,7 @@ export type CommandFunctionContext = {
   error?: unknown
   exitCode?: number
   getHelp(): string
-  output?: unknown
+  output?: CommandOutputStreams | unknown
   path: Context[]
   printHelp(): void
   signal: AbortSignal
@@ -150,17 +150,17 @@ export type ScriptPromise = Promise<{ exitCode: number }> & {
     (args: { input?: true; output: false }): Promise<{ error?: unknown; exitCode: number }>
     (args: { input?: true; output: 'buffers' }): Promise<{ error?: unknown; exitCode: number; stderr: Buffer; stdout: Buffer }>
     <T>(args: { input?: true; output: 'json' }): Promise<{ error?: unknown; exitCode: number; json: T }>
-    (args: { input?: true; output: 'text' }): Promise<{ error?: unknown; exitCode: number; text: string }>
+    (args: { input?: true; output: 'text' }): Promise<{ error?: unknown; exitCode: number; stderr: string; stdout: string }>
     (args: { errors: false; input?: true }): Promise<{ commands: Context[]; exitCode: number }>
     (args: { errors: false; input?: true; output: false }): Promise<{ exitCode: number }>
     (args: { errors: false; input?: true; output: 'buffers' }): Promise<{ exitCode: number; stderr: Buffer; stdout: Buffer }>
     <T>(args: { errors: false; input?: true; output: 'json' }): Promise<{ exitCode: number; json: T }>
-    (args: { errors: false; input?: true; output: 'text' }): Promise<{ exitCode: number; text: string }>
+    (args: { errors: false; input?: true; output: 'text' }): Promise<{ exitCode: number; stderr: string; stdout: string }>
     (args: { errors: true; input?: true }): Promise<{ commands: Context[]; errors?: unknown[]; exitCode: number }>
     (args: { errors: true; input?: true; output: false }): Promise<{ errors?: unknown[]; exitCode: number }>
     (args: { errors: true; input?: true; output: 'buffers' }): Promise<{ errors?: unknown[]; exitCode: number; stderr: Buffer; stdout: Buffer }>
     <T>(args: { errors: true; input?: true; output: 'json' }): Promise<{ errors?: unknown[]; exitCode: number; json: T }>
-    (args: { errors: true; input?: true; output: 'text' }): Promise<{ errors?: unknown[]; exitCode: number; text: string }>
+    (args: { errors: true; input?: true; output: 'text' }): Promise<{ errors?: unknown[]; exitCode: number; stderr: string; stdout: string }>
   }
 }
 
@@ -170,9 +170,8 @@ export type ScriptResult = {
   errors?: unknown[]
   exitCode: number
   json?: JSON
-  stderr?: Buffer
-  stdout?: Buffer
-  text?: string
+  stderr?: Buffer | string
+  stdout?: Buffer | string
 }
 
 export type tscli = {

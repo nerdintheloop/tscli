@@ -207,34 +207,31 @@ export const runScript = async (context: ScriptContext, capture: boolean, captur
 
     if (captureOutput === true) result.commands = commands
     else {
-      const stderrOutput: unknown[] = []
-      const stdoutOutput: unknown[] = []
+      const stderr: unknown[] = []
+      const stdout: unknown[] = []
 
       for (const { output } of commands) {
         if (output) {
           if (isObject(output) && (Object.hasOwn(output, 'stderr') || Object.hasOwn(output, 'stdout'))) {
-            const { stderr, stdout } = output as CommandOutputStreams
-            if (stderr) stderrOutput.push(stderr)
-            if (stdout) stdoutOutput.push(stdout)
-          } else stdoutOutput.push(output)
+            if (stderr) stderr.push((output as CommandOutputStreams).stderr)
+            if (stdout) stdout.push((output as CommandOutputStreams).stdout)
+          } else stdout.push(output)
         }
       }
 
       if (captureOutput === ScriptOutputType.Buffers) {
-        result.stderr = stderrOutput.reduce((buffer: Buffer, item) => Buffer.concat([buffer, toBuffer(item)]), Buffer.alloc(0))
-        result.stdout = stdoutOutput.reduce((buffer: Buffer, item) => Buffer.concat([buffer, toBuffer(item)]), Buffer.alloc(0))
+        result.stderr = Buffer.concat(stderr.map((item: unknown) => toBuffer(item)))
+        result.stdout = Buffer.concat(stderr.map((item: unknown) => toBuffer(item)))
       } else {
-        const errors = stderrOutput.reduce((text: string, item) => text + toString(item), '')
-        const strings = stdoutOutput.map((item) => toString(item))
-
-        if (errors.length > 0) process.stderr.write(errors)
+        const stderrString = stderr.map((item) => toString(item)).join('')
+        const stdoutStrings = stdout.map((item) => toString(item))
 
         if (captureOutput === ScriptOutputType.JSON) {
           let json: JSON | JSON[] = []
 
-          for (const string of strings) {
+          for (const stdoutString of stdoutStrings) {
             try {
-              json.push(JSON.parse(string))
+              json.push(JSON.parse(stdoutString))
             } catch (error) {
               process.stderr.write(toString(error))
               break
@@ -244,7 +241,12 @@ export const runScript = async (context: ScriptContext, capture: boolean, captur
           if (json.length === 1) json = json[0]!
 
           result.json = json as JSON
-        } else result.text = strings.join('')
+
+          if (stderrString.length > 0) process.stderr.write(stderrString)
+        } else if (captureOutput === ScriptOutputType.Text) {
+          result.stderr = stderrString
+          result.stdout = stdoutStrings.join('')
+        }
       }
     }
   }

@@ -12,8 +12,6 @@ chdir(resolve(import.meta.dirname, '..'))
 await tscli`
 @ tscli
 
-command1
-
 Main:
 
   build Build the tscli npm package

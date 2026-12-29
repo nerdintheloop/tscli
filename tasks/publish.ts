@@ -15,14 +15,14 @@ export const publish = async ({ token }: PublishTaskFunctionArguments) => {
     return 1
   }
 
-  const currentBranch = (await tscli.$`git branch --show-current`.capture({ output: 'text' })).text.trim()
+  const currentBranch = (await tscli.$`git branch --show-current`.capture({ output: 'text' })).stdout.trim()
 
   if (currentBranch !== 'main') {
     await tscli.$`log -rXl publish Currently on the ${bold(currentBranch)} branch, switch to the ${bold('main')} branch and ensure that all changes are committed before publishing`
     return 1
   }
 
-  const currentStatus = (await tscli.$`git status -s`.capture({ output: 'text' })).text.trim()
+  const currentStatus = (await tscli.$`git status -s`.capture({ output: 'text' })).stdout.trim()
 
   if (currentStatus !== '') {
     await tscli.$`log -rXl publish Commit all changes before publishing`
@@ -36,7 +36,7 @@ export const publish = async ({ token }: PublishTaskFunctionArguments) => {
     })
   )
   const { version } = packageJSON
-  const tagIndex = (await tscli.$`git tag`.capture({ output: 'text' })).text
+  const tagIndex = (await tscli.$`git tag`.capture({ output: 'text' })).stdout
     .trim()
     .split(EOL)
     .findIndex((tag) => tag === `v${version}`)

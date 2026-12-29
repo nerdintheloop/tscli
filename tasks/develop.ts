@@ -43,4 +43,4 @@ export const develop = async (_: {}, { signal }: CommandFunctionContext) => {
   }
 }
 
-const getFileHash = async (filePath: string) => (await tscli.$`xxhsum ${filePath}`.capture({ output: 'text' })).text.trim().split('  ')[0]!
+const getFileHash = async (filePath: string) => (await tscli.$`xxhsum ${filePath}`.capture({ output: 'text' })).stdout.trim().split('  ')[0]!
